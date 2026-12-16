@@ -1,0 +1,155 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account profile storing display name, preferred voice, and theme settings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "preferredVoice": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "preferredVoice", "createdAt", "updatedAt"]
+    },
+    "UserPhrase": {
+      "title": "Saved User Phrase & Translation Memory",
+      "description": "Every phrase, sentence, or word typed by the user, persisted to power smart auto-suggest and cross-device history.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "normalizedText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "translatedText": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "englishText": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "bengaliText": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "sourceLang": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "targetLang": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "entryType": {
+          "type": "string",
+          "enum": ["Translation", "Dictionary", "Grammar", "Banglish"]
+        },
+        "isBanglish": {
+          "type": "boolean"
+        },
+        "usageCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "text",
+        "normalizedText",
+        "translatedText",
+        "sourceLang",
+        "targetLang",
+        "entryType",
+        "isBanglish",
+        "usageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedVocab": {
+      "title": "Saved Vocabulary Flashcard",
+      "description": "Personal vocabulary flashcards saved by the user for 3D flashcard review.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "word": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "pos": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "meaning": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "example": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "word", "pos", "meaning", "example", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user settings and profile document keyed by auth UID."
+    },
+    "/userPhrases/{phraseId}": {
+      "schema": { "$ref": "#/entities/UserPhrase" },
+      "description": "User-scoped typed phrases, sentences, Banglish inputs, and translation memory for smart auto-suggest and history."
+    },
+    "/savedVocab/{vocabId}": {
+      "schema": { "$ref": "#/entities/SavedVocab" },
+      "description": "User-scoped saved vocabulary flashcards."
+    }
+  }
+}

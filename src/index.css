@@ -1,0 +1,130 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Manrope", "Hind Siliguri", system-ui, -apple-system, sans-serif;
+  --font-bn: "Hind Siliguri", "Manrope", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    @apply antialiased selection:bg-blue-500/30 selection:text-blue-200;
+  }
+}
+
+/* Completely hide native scrollbars on drag/swipe tab rails */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* 3D Surface Depth & True 3D Flip Card Utilities */
+.card-3d-dark {
+  background: linear-gradient(155deg, rgba(20, 31, 56, 0.94) 0%, rgba(13, 21, 39, 0.98) 100%);
+  box-shadow:
+    0 18px 42px -18px rgba(3, 8, 22, 0.85),
+    0 1px 0 0 rgba(255, 255, 255, 0.06) inset;
+}
+
+.card-3d-light {
+  background: linear-gradient(155deg, #ffffff 0%, #f5f8ff 100%);
+  box-shadow:
+    0 16px 36px -18px rgba(30, 58, 138, 0.16),
+    0 1px 0 0 rgba(255, 255, 255, 0.9) inset;
+}
+
+.flip-scene {
+  perspective: 1200px;
+}
+
+.flip-card-inner {
+  transform-style: preserve-3d;
+  transition: transform 0.62s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.flip-card-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flip-card-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-card-back {
+  transform: rotateY(180deg);
+}
+
+@keyframes fadeInSoft {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-fade-soft {
+  animation: fadeInSoft 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 4.2s ease-in-out infinite;
+}
+
+@keyframes voiceWave {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes micRipple {
+  0% {
+    transform: scale(0.88);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+.animate-voice-bar {
+  animation: voiceWave 0.72s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.animate-mic-ripple {
+  animation: micRipple 1.35s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-soft,
+  .animate-float-slow,
+  .animate-voice-bar,
+  .animate-mic-ripple {
+    animation: none;
+  }
+  .flip-card-inner {
+    transition: none;
+  }
+}
