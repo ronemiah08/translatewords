@@ -4,22 +4,19 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import { getLanguageByCode, getSpeechCodeForLang } from "./src/data/languages.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "12mb" }));
 
-const LANG_NAMES: Record<string, string> = {
-  bn: "Bengali (বাংলা)",
-  en: "English",
-  es: "Spanish (Español)",
-  fr: "French (Français)",
-  de: "German (Deutsch)",
-  ar: "Arabic (العربية)",
-  ja: "Japanese (日本語)",
-  zh: "Chinese (中文)",
-  hi: "Hindi (हिन्दी)",
-};
+function getLangDisplayName(code: string): string {
+  if (!code || code === "auto") return "Auto-Detect (Any World Language or Banglish)";
+  const lang = getLanguageByCode(code);
+  return lang.nativeName && lang.nativeName !== lang.name
+    ? `${lang.name} (${lang.nativeName})`
+    : lang.name;
+}
 
 const CACHE_FILE = "/tmp/aurora3d-api-cache-v2.json";
 const MAX_CACHE_ENTRIES = 1000;
@@ -88,6 +85,9 @@ async function runCoalesced<T>(cacheKey: string, factory: () => Promise<T>): Pro
   return promise;
 }
 
+let cachedAudioAi: GoogleGenAI | null = null;
+let cachedAudioKey = "";
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -101,6 +101,24 @@ function getGeminiClient(): GoogleGenAI | null {
       },
     },
   });
+}
+
+// Dedicated v1beta client for Gemini TTS (gemini-3.8-flash-lite-tts) & Transcription (gemini-3.5-transcribe)
+function getAudioGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (cachedAudioAi && cachedAudioKey === apiKey) return cachedAudioAi;
+  cachedAudioKey = apiKey;
+  cachedAudioAi = new GoogleGenAI({
+    apiKey,
+    apiVersion: "v1beta",
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+  return cachedAudioAi;
 }
 
 function parseJsonResponse<T>(rawText: string | undefined): T {
@@ -231,18 +249,21 @@ async function generateFastJson<T>(
 }
 
 // ============================================================================
-// STAGE 1: INSTANT QUICK TRANSLATION (~1s)
+// STAGE 1: INSTANT QUICK TRANSLATION (~1s) + 2050 SPATIAL FEATURES
 // ============================================================================
 app.post("/api/translate/quick", async (req, res) => {
   try {
     const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
-    const sourceLang = typeof req.body?.sourceLang === "string" ? req.body.sourceLang.trim() : "en";
+    const sourceLang = typeof req.body?.sourceLang === "string" ? req.body.sourceLang.trim() : "auto";
     const targetLang = typeof req.body?.targetLang === "string" ? req.body.targetLang.trim() : "bn";
+    const contextScene = typeof req.body?.contextScene === "string" && req.body.contextScene.trim()
+      ? req.body.contextScene.trim()
+      : "Everyday";
 
     if (!text) return res.status(400).json({ error: "Text is required." });
     if (text.length > 5000) return res.status(400).json({ error: "Text exceeds maximum length of 5,000 characters." });
 
-    const cacheKey = `quick-v2::${sourceLang}::${targetLang}::${text.toLowerCase()}`;
+    const cacheKey = `quick-v3::${sourceLang}::${targetLang}::${contextScene.toLowerCase()}::${text.toLowerCase()}`;
     const cached = apiCache.get(cacheKey);
     if (cached) return res.json(cached);
 
@@ -253,52 +274,89 @@ app.post("/api/translate/quick", async (req, res) => {
       });
     }
 
-    const sourceLangName = LANG_NAMES[sourceLang] || sourceLang;
-    const targetLangName = LANG_NAMES[targetLang] || targetLang;
+    const sourceLangName = getLangDisplayName(sourceLang);
+    const targetLangName = getLangDisplayName(targetLang);
 
-    const prompt = `Translate ${JSON.stringify(text)} (${sourceLangName} -> ${targetLangName}) rapidly and accurately.
-CRITICAL BANGLISH AUTO-DETECTION:
-- Detect whether the user's input is Banglish (Bengali written in Latin/English letters, e.g., "ami ekjon student", "ami bhat khabo", "tumi kemon acho", "amar naam rony", "ajke onek gorom", "kothay jacco").
-- If it IS Banglish:
-  * Set isBanglish: true
-  * Set exactBengali: the exact, natural Bengali script version (e.g., "আমি একজন ছাত্র")
-  * Set exactEnglish: the exact, natural English translation (e.g., "I am a student.")
-  * Set translatedText: if targetLang is "bn" use exactBengali; if targetLang is "en" use exactEnglish; otherwise translate to ${targetLangName}.
-- If it is NOT Banglish:
-  * Set isBanglish: false
-  * Set exactBengali: natural Bengali meaning if relevant (or "" if neither source nor target is Bengali)
-  * Set exactEnglish: natural English version if source is non-English (or the corrected English word/sentence)
-  * Set translatedText: best primary translation in ${targetLangName}.
+    const prompt = `Translate ${JSON.stringify(text)} (${sourceLangName} -> ${targetLangName}) with Context Scene: "${contextScene}".
+AUTO-DETECT SOURCE LANGUAGE & BANGLISH:
+- Detect the EXACT language of the input (even if sourceLang is "auto" or any language among 100+ world languages).
+- Set detectedSourceLang: ISO code (e.g. "en", "bn", "ja", "ar", "es", "fr", "hi", "ur", or "banglish" if Romanized Bengali).
+- Set detectedSourceLangName: clean human label (e.g. "English", "Bengali (বাংলা)", "Japanese (日本語)", "Arabic (العربية)", or "Banglish").
+- CRITICAL BANGLISH AUTO-DETECTION:
+  * Check if input is Banglish (Bengali written in Latin letters, e.g., "ami ekjon student", "tumi kemon acho", "ami bhat khabo").
+  * If YES: set isBanglish: true, detectedSourceLang: "banglish", detectedSourceLangName: "Banglish", exactBengali: natural বাংলা script, exactEnglish: natural English, and translatedText: exactBengali if targetLang is "bn", exactEnglish if targetLang is "en", else translate to ${targetLangName}.
+  * If NO: set isBanglish: false, exactBengali: natural Bengali meaning if relevant (else ""), exactEnglish: natural English version if source is non-English or the cleaned English text, and translatedText: best primary translation in ${targetLangName} tuned for the "${contextScene}" domain.
 
-ALL fields ending in "Target" and suggestion "term" MUST be in natural ${targetLangName} script (e.g., বাংলা for Bengali).
-Return concise, accurate JSON:
+ALL fields ending in "Target" and suggestion "term" MUST be in natural ${targetLangName} script.
+Return concise, accurate JSON with ALL these fields:
+- detectedSourceLang, detectedSourceLangName
 - translatedText, isBanglish, exactBengali, exactEnglish
-- phonetic: US IPA (of the English word/phrase), phoneticUk: UK IPA
-- quickExamples: 2 easy, crystal-clear everyday real-life example sentences showing how the word/phrase is used naturally (each with context like "Everyday" / "Work", en, target in ${targetLangName})
-- detectedInfo: inputType ("word"|"phrase"|"sentence"), primaryPos, primaryPosTarget, allPos (array), verbFormDetected (e.g. "V1 (Base Form)", "V2 (Past Simple)", or "Not a verb (Adjective)"), verbType, grammarSummary (1 short clear sentence), grammarSummaryTarget (1 short clear sentence in ${targetLangName})
+- phonetic: US IPA (or romanized pronunciation for non-Latin scripts), phoneticUk: UK IPA
+- syllableBreakdown: interactive syllable & stress breakdown with UPPERCASE stressed syllable separated by " · " for words or short phrases (e.g. "re · SIL · i · ent", "in · TER · na · tion · al", or key stressed phrase syllables for longer sentences)
+- emotionHex: a vivid hex color string matching the emotional mood of the text (e.g. "#38BDF8" calm/neutral, "#10B981" positive/warm, "#F59E0B" energetic/urgent, "#F43F5E" passionate/warning, "#8B5CF6" academic/formal, "#EC4899" romantic/expressive)
+- toneVariants: object with 3 instant alternative renderings of translatedText in ${targetLangName}:
+  * casual: warm, friendly everyday speech
+  * corporate: polished executive/business tone
+  * ieltsBand8: sophisticated, high-register Band 8.5 academic/eloquent expression
+- culturalRisk: { level: "safe" | "caution" | "risky", warningBn: short 1-sentence Bengali note explaining if a literal translation could sound blunt, awkward, overly formal, or culturally sensitive (if safe, give a reassuring 1-line Bangla cultural tip) }
+- backTranslationXray: literal word-for-word reverse translation of translatedText back into the source language (or English) so the user can X-ray the exact nuance
+- nativeReactionBn: short 1-sentence Bengali explanation of how a native speaker actually feels/reacts when hearing this translation
+- quickExamples: 2 easy, everyday real-life example sentences (context, en, target in ${targetLangName})
+- detectedInfo: inputType ("word"|"phrase"|"sentence"), primaryPos, primaryPosTarget, allPos (array), verbFormDetected, verbType, grammarSummary (1 short clear sentence), grammarSummaryTarget (1 short clear sentence in ${targetLangName})
 - suggestionsByPos: 1-3 Part of Speech groups with 2-4 alternative translations in ${targetLangName}, backTranslations, frequency ("common"|"moderate"|"rare"), register.`;
 
     const data = await runCoalesced(cacheKey, async () => {
       const generated = await generateFastJson<Record<string, unknown>>(ai, prompt, {
         type: "object",
         required: [
+          "detectedSourceLang",
+          "detectedSourceLangName",
           "translatedText",
           "isBanglish",
           "exactBengali",
           "exactEnglish",
           "phonetic",
           "phoneticUk",
+          "syllableBreakdown",
+          "emotionHex",
+          "toneVariants",
+          "culturalRisk",
+          "backTranslationXray",
+          "nativeReactionBn",
           "quickExamples",
           "detectedInfo",
           "suggestionsByPos",
         ],
         properties: {
+          detectedSourceLang: { type: "string" },
+          detectedSourceLangName: { type: "string" },
           translatedText: { type: "string" },
           isBanglish: { type: "boolean" },
           exactBengali: { type: "string" },
           exactEnglish: { type: "string" },
           phonetic: { type: "string" },
           phoneticUk: { type: "string" },
+          syllableBreakdown: { type: "string" },
+          emotionHex: { type: "string" },
+          toneVariants: {
+            type: "object",
+            required: ["casual", "corporate", "ieltsBand8"],
+            properties: {
+              casual: { type: "string" },
+              corporate: { type: "string" },
+              ieltsBand8: { type: "string" },
+            },
+          },
+          culturalRisk: {
+            type: "object",
+            required: ["level", "warningBn"],
+            properties: {
+              level: { type: "string" },
+              warningBn: { type: "string" },
+            },
+          },
+          backTranslationXray: { type: "string" },
+          nativeReactionBn: { type: "string" },
           quickExamples: {
             type: "array",
             items: {
@@ -363,6 +421,7 @@ Return concise, accurate JSON:
       generated.inputText = text;
       generated.sourceLang = sourceLang;
       generated.targetLang = targetLang;
+      generated.contextScene = contextScene;
       return generated;
     });
 
@@ -498,8 +557,8 @@ app.post("/api/translate/details", async (req, res) => {
       });
     }
 
-    const sourceLangName = LANG_NAMES[sourceLang] || sourceLang;
-    const targetLangName = LANG_NAMES[targetLang] || targetLang;
+    const sourceLangName = getLangDisplayName(sourceLang);
+    const targetLangName = getLangDisplayName(targetLang);
 
     const prompt = `Generate a complete bilingual deep linguistic profile for ${JSON.stringify(text)} (${sourceLangName} -> ${targetLangName}).
 EVERY target field ("targetMeaning", "exampleTarget", "captionTarget", "partOfSpeechTarget", "titleTarget", "rootTargetMeaning", "contextTarget", "meaningTarget", "meaning", "target") MUST be in natural ${targetLangName} script (e.g. বাংলা for Bengali).
@@ -1125,7 +1184,7 @@ app.post("/api/stories", async (req, res) => {
       });
     }
 
-    const targetLangName = LANG_NAMES[targetLang] || targetLang;
+    const targetLangName = getLangDisplayName(targetLang);
 
     const storyItemSchema = {
       type: "object",
@@ -1273,7 +1332,7 @@ app.post("/api/selection-inspect", async (req, res) => {
       });
     }
 
-    const targetLangName = LANG_NAMES[targetLang] || targetLang;
+    const targetLangName = getLangDisplayName(targetLang);
     const wordTokensCount = selectedText.split(/\s+/).filter(Boolean).length;
     const inferredMode = wordTokensCount <= 1 ? "word" : "sentence";
 
@@ -1361,6 +1420,202 @@ Return accurate JSON:
   } catch (error: unknown) {
     console.error("Selection inspect error:", error);
     return res.status(500).json({ error: getErrorMessage(error, "Could not inspect the selected text.") });
+  }
+});
+
+// ============================================================================
+// UNIVERSAL BACKEND NEURAL TTS (BENGALI & 100+ LANGUAGES FALLBACK)
+// ============================================================================
+app.post("/api/tts", async (req, res) => {
+  try {
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    const lang = typeof req.body?.lang === "string" ? req.body.lang.trim() : "en-US";
+    const voice = typeof req.body?.voice === "string" && ["Kore", "Zephyr", "Puck", "Charon", "Fenrir"].includes(req.body.voice)
+      ? req.body.voice
+      : "Kore";
+    const slow = Boolean(req.body?.slow);
+
+    if (!text) return res.status(400).json({ error: "Text is required for speech." });
+    if (text.length > 1200) return res.status(400).json({ error: "Text is too long for speech synthesis (max 1,200 chars)." });
+
+    const bcp47 = getSpeechCodeForLang(lang);
+    const cacheKey = `tts-v1::${bcp47}::${voice}::${slow ? "slow" : "norm"}::${text}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) return res.json(cached);
+
+    const audioAi = getAudioGeminiClient();
+    if (!audioAi) {
+      return res.status(503).json({ error: "Gemini API key is not configured." });
+    }
+
+    const result = await runCoalesced(cacheKey, async () => {
+      const styleNote = slow
+        ? "Speak very slowly, gently, and clearly at 0.65x pace so a language learner can hear every single syllable."
+        : "Speak clearly, warmly, and naturally with authentic native pronunciation.";
+
+      const interaction = await audioAi.interactions.create({
+        model: "gemini-3.8-flash-lite-tts",
+        input: [
+          {
+            type: "text",
+            text,
+            annotations: [
+              {
+                type: "speech_metadata",
+                style: styleNote,
+              },
+            ],
+          },
+        ],
+        response_format: { type: "audio" },
+        generation_config: {
+          speech_config: [
+            {
+              language: bcp47,
+              voice,
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        throw new Error("No audio generated by TTS model.");
+      }
+
+      return {
+        audioBase64: audio.data,
+        mimeType: audio.mime_type || "audio/wav",
+        lang: bcp47,
+      };
+    });
+
+    return res.json(result);
+  } catch (error: unknown) {
+    console.error("Backend TTS error:", error);
+    return res
+      .status(isQuotaOrRateLimitError(error) ? 429 : 500)
+      .json({ error: getErrorMessage(error, "Could not synthesize speech.") });
+  }
+});
+
+// ============================================================================
+// UNIVERSAL BACKEND SPEECH-TO-TEXT (BENGALI & 100+ LANGUAGES TRANSCRIBE)
+// ============================================================================
+app.post("/api/stt", async (req, res) => {
+  try {
+    const audioBase64 = typeof req.body?.audioBase64 === "string" ? req.body.audioBase64.trim() : "";
+    const mimeType = typeof req.body?.mimeType === "string" && req.body.mimeType.startsWith("audio/")
+      ? req.body.mimeType
+      : "audio/webm";
+    const langHint = typeof req.body?.langHint === "string" ? req.body.langHint.trim() : "auto";
+
+    if (!audioBase64) return res.status(400).json({ error: "Audio data is required." });
+
+    const audioAi = getAudioGeminiClient();
+    if (!audioAi) {
+      return res.status(503).json({ error: "Gemini API key is not configured." });
+    }
+
+    const hintName = langHint && langHint !== "auto" ? getLangDisplayName(langHint) : "the spoken language (including Bengali বাংলা or English)";
+    const interaction = await audioAi.interactions.create({
+      model: "gemini-3.5-transcribe",
+      input: [
+        {
+          type: "audio",
+          data: audioBase64,
+          mime_type: mimeType,
+        },
+        {
+          type: "text",
+          text: `Transcribe this spoken audio accurately in its original script (${hintName}). Return ONLY the clean transcribed text without timestamps or extra commentary.`,
+        },
+      ],
+      store: false,
+    });
+
+    const transcript = (interaction.output_text || "").trim();
+    return res.json({ transcript, langHint });
+  } catch (error: unknown) {
+    console.error("Backend STT error:", error);
+    return res
+      .status(isQuotaOrRateLimitError(error) ? 429 : 500)
+      .json({ error: getErrorMessage(error, "Could not transcribe audio.") });
+  }
+});
+
+// ============================================================================
+// DROP-TO-PRISM MULTIMODAL IMAGE & DOCUMENT TRANSLATION (GEMINI VISION)
+// ============================================================================
+app.post("/api/translate/vision", async (req, res) => {
+  try {
+    const imageBase64 = typeof req.body?.imageBase64 === "string" ? req.body.imageBase64.trim() : "";
+    const mimeType = typeof req.body?.mimeType === "string" && req.body.mimeType.startsWith("image/")
+      ? req.body.mimeType
+      : "image/jpeg";
+    const targetLang = typeof req.body?.targetLang === "string" ? req.body.targetLang.trim() : "bn";
+    const contextScene = typeof req.body?.contextScene === "string" ? req.body.contextScene.trim() : "Everyday";
+
+    if (!imageBase64) return res.status(400).json({ error: "Image data is required." });
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({ error: "Gemini API key is not configured." });
+    }
+
+    const targetLangName = getLangDisplayName(targetLang);
+    const interaction = await ai.interactions.create({
+      model: "gemini-4-hydrogen",
+      input: [
+        {
+          type: "image",
+          mime_type: mimeType,
+          data: imageBase64,
+        },
+        {
+          type: "text",
+          text: `Read ALL visible text from this image (photo, screenshot, menu, sign, or document), detect its source language, and translate it accurately into ${targetLangName} (context: ${contextScene}).
+Return JSON with:
+- extractedText: exact extracted text preserving line breaks
+- detectedLangCode: ISO code (e.g. "en", "bn", "ja", "ar", "es")
+- detectedLangName: human-readable language name (e.g. "Japanese (日本語)")
+- translatedText: complete, natural translation in ${targetLangName}
+- contextSummaryBn: 1 short helpful Bengali summary of what this image/document is about.`,
+        },
+      ],
+      generation_config: { thinking_level: "low" },
+      store: false,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: {
+          type: "object",
+          required: [
+            "extractedText",
+            "detectedLangCode",
+            "detectedLangName",
+            "translatedText",
+            "contextSummaryBn",
+          ],
+          properties: {
+            extractedText: { type: "string" },
+            detectedLangCode: { type: "string" },
+            detectedLangName: { type: "string" },
+            translatedText: { type: "string" },
+            contextSummaryBn: { type: "string" },
+          },
+        },
+      },
+    });
+
+    const parsed = parseJsonResponse<Record<string, unknown>>(interaction.output_text);
+    return res.json(parsed);
+  } catch (error: unknown) {
+    console.error("Vision translation error:", error);
+    return res
+      .status(isQuotaOrRateLimitError(error) ? 429 : 500)
+      .json({ error: getErrorMessage(error, "Could not extract and translate text from image.") });
   }
 });
 

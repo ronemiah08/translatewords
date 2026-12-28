@@ -117,13 +117,40 @@ export interface DetailedExample {
   target: string;
 }
 
+export type ContextSceneId =
+  | 'Everyday'
+  | 'IELTS Academic'
+  | 'Corporate Email'
+  | 'Hospital / Emergency'
+  | 'Airport / Travel'
+  | 'Legal / Formal'
+  | 'Street Slang';
+
+export type ToneVariantKey = 'standard' | 'casual' | 'corporate' | 'ieltsBand8';
+
 export interface QuickTranslationResult {
   inputText: string;
   sourceLang: string;
   targetLang: string;
+  detectedSourceLang?: string;
+  detectedSourceLangName?: string;
+  contextScene?: string;
   translatedText: string;
   phonetic: string;
   phoneticUk: string;
+  syllableBreakdown?: string;
+  emotionHex?: string;
+  toneVariants?: {
+    casual: string;
+    corporate: string;
+    ieltsBand8: string;
+  };
+  culturalRisk?: {
+    level: 'safe' | 'caution' | 'risky';
+    warningBn: string;
+  };
+  backTranslationXray?: string;
+  nativeReactionBn?: string;
   isBanglish?: boolean;
   exactBengali?: string;
   exactEnglish?: string;
@@ -143,6 +170,24 @@ export interface QuickTranslationResult {
     grammarSummaryTarget: string;
   };
   suggestionsByPos: TranslationSuggestionGroup[];
+}
+
+export interface VisionTranslateResult {
+  extractedText: string;
+  detectedLangCode: string;
+  detectedLangName: string;
+  translatedText: string;
+  contextSummaryBn: string;
+}
+
+export interface ConversationTurn {
+  id: string;
+  speaker: 'A' | 'B';
+  sourceLang: string;
+  targetLang: string;
+  originalText: string;
+  translatedText: string;
+  timestamp: number;
 }
 
 export interface WritingIssue {

@@ -7,9 +7,18 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --aurora-accent: #38bdf8;
+  --ui-font-scale: 1;
+}
+
 @layer base {
+  html {
+    font-size: calc(16px * var(--ui-font-scale, 1));
+  }
   body {
     font-family: var(--font-sans);
+    overflow-x: hidden;
     @apply antialiased selection:bg-blue-500/30 selection:text-blue-200;
   }
 }
@@ -23,23 +32,58 @@
   display: none;
 }
 
+/* ============================================================================
+   LIQUID GLASS 2.0 — 2050 SPATIAL DEPTH & EMOTION-SYNCED AMBIENT AURORA
+   ============================================================================ */
+.aurora-ambient-bg {
+  background-image:
+    radial-gradient(circle at 18% 8%, color-mix(in srgb, var(--aurora-accent, #38bdf8) 18%, transparent), transparent 44%),
+    radial-gradient(circle at 82% 12%, rgba(136, 85, 255, 0.14), transparent 46%),
+    radial-gradient(circle at 50% 85%, color-mix(in srgb, var(--aurora-accent, #38bdf8) 10%, transparent), transparent 50%);
+  transition: background-image 0.7s ease;
+}
+
+.liquid-glass-dark {
+  background: linear-gradient(155deg, rgba(18, 28, 52, 0.78) 0%, rgba(11, 18, 36, 0.88) 100%);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  box-shadow:
+    0 24px 54px -22px rgba(2, 6, 20, 0.88),
+    0 1px 0 0 rgba(255, 255, 255, 0.14) inset,
+    0 0 0 1px color-mix(in srgb, var(--aurora-accent, #38bdf8) 12%, transparent);
+}
+
+.liquid-glass-light {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 248, 255, 0.92) 100%);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  box-shadow:
+    0 22px 48px -22px rgba(30, 58, 138, 0.18),
+    0 1px 0 0 rgba(255, 255, 255, 0.96) inset,
+    0 0 0 1px color-mix(in srgb, var(--aurora-accent, #38bdf8) 14%, transparent);
+}
+
 /* 3D Surface Depth & True 3D Flip Card Utilities */
 .card-3d-dark {
-  background: linear-gradient(155deg, rgba(20, 31, 56, 0.94) 0%, rgba(13, 21, 39, 0.98) 100%);
+  background: linear-gradient(155deg, rgba(20, 31, 56, 0.9) 0%, rgba(13, 21, 39, 0.95) 100%);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   box-shadow:
     0 18px 42px -18px rgba(3, 8, 22, 0.85),
-    0 1px 0 0 rgba(255, 255, 255, 0.06) inset;
+    0 1px 0 0 rgba(255, 255, 255, 0.09) inset;
 }
 
 .card-3d-light {
-  background: linear-gradient(155deg, #ffffff 0%, #f5f8ff 100%);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(245, 248, 255, 0.96) 100%);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
   box-shadow:
     0 16px 36px -18px rgba(30, 58, 138, 0.16),
-    0 1px 0 0 rgba(255, 255, 255, 0.9) inset;
+    0 1px 0 0 rgba(255, 255, 255, 0.92) inset;
 }
 
 .flip-scene {
-  perspective: 1200px;
+  perspective: 1400px;
 }
 
 .flip-card-inner {
@@ -60,6 +104,52 @@
   transform: rotateY(180deg);
 }
 
+/* ============================================================================
+   ACCESSIBILITY & PERFORMANCE MODES (ZERO-LAG + HIGH-CONTRAST)
+   ============================================================================ */
+.zero-lag-mode .liquid-glass-dark,
+.zero-lag-mode .liquid-glass-light,
+.zero-lag-mode .card-3d-dark,
+.zero-lag-mode .card-3d-light {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.2);
+}
+
+.zero-lag-mode .liquid-glass-dark,
+.zero-lag-mode .card-3d-dark {
+  background: #10182b;
+}
+
+.zero-lag-mode .liquid-glass-light,
+.zero-lag-mode .card-3d-light {
+  background: #ffffff;
+}
+
+.zero-lag-mode .animate-float-slow,
+.zero-lag-mode .animate-mic-ripple {
+  animation: none;
+}
+
+.high-contrast-mode.dark body,
+.high-contrast-mode.dark .liquid-glass-dark,
+.high-contrast-mode.dark .card-3d-dark {
+  background: #050812;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.high-contrast-mode:not(.dark) body,
+.high-contrast-mode:not(.dark) .liquid-glass-light,
+.high-contrast-mode:not(.dark) .card-3d-light {
+  background: #ffffff;
+  border-color: #1d4ed8;
+  color: #020617;
+}
+
+/* ============================================================================
+   ANIMATIONS & EQUALIZER WAVES
+   ============================================================================ */
 @keyframes fadeInSoft {
   from {
     opacity: 0;
@@ -109,7 +199,7 @@
 }
 
 .animate-voice-bar {
-  animation: voiceWave 0.72s ease-in-out infinite;
+  animation: voiceWave 0.68s ease-in-out infinite;
   transform-origin: center;
 }
 

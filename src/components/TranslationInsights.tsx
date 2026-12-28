@@ -17,13 +17,15 @@ import type { RichTranslationResult } from '../types/language';
 import { VisualUsageStudio } from './VisualUsageStudio';
 import { SelectionInspectorLayer } from './SelectionInspectorPopup';
 import { Card3D } from './Card3D';
+import { EqualizerBars } from './EqualizerBars';
 
 interface TranslationInsightsProps {
   result: RichTranslationResult;
   detailsLoading: boolean;
   detailsError: string | null;
   theme: 'dark' | 'light';
-  onSpeak: (text: string, lang?: string) => void;
+  onSpeak: (text: string, lang?: string, key?: string) => void;
+  speakingKey?: string | null;
   onSelectWord: (word: string) => void;
   onJumpToStories?: () => void;
   onSaveVocab?: (card: { word: string; pos: string; meaning: string; example: string }) => void;
@@ -107,6 +109,7 @@ export function TranslationInsights({
   detailsError,
   theme,
   onSpeak,
+  speakingKey = null,
   onSelectWord,
   onJumpToStories,
   onSaveVocab,
@@ -443,48 +446,71 @@ export function TranslationInsights({
                   <>
                     {/* 5-CARD 3D V1-V5 STRIP */}
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3.5">
-                      {details.verbFormsSection.forms.slice(0, 5).map((vf, idx) => (
-                        <Card3D
-                          key={`card-${vf.formCode}-${idx}`}
-                          intensity={6}
-                          className={`p-4 rounded-2xl border transition-colors flex flex-col justify-between gap-2.5 ${
-                            vf.isMatchedInput
-                              ? 'border-[#3478FF] bg-[#3478FF]/12 shadow-lg'
-                              : `${subSurface} hover:border-[#3478FF]/60`
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span
-                              className={`font-mono text-xs font-extrabold ${
-                                VERB_FORM_ACCENTS[vf.formCode] || 'text-[#3478FF]'
-                              }`}
+                      {details.verbFormsSection.forms.slice(0, 5).map((vf, idx) => {
+                        const cardSpeakKey = `vf-card-${vf.formCode}-${idx}`;
+                        const isSpeaking = speakingKey === cardSpeakKey;
+                        return (
+                          <Card3D
+                            key={`card-${vf.formCode}-${idx}`}
+                            intensity={6}
+                            className={`p-4 rounded-2xl border transition-all flex flex-col justify-between gap-2.5 cursor-pointer ${
+                              isSpeaking
+                                ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/40 bg-[#3478FF]/18 shadow-lg'
+                                : vf.isMatchedInput
+                                  ? 'border-[#3478FF] bg-[#3478FF]/12 shadow-lg'
+                                  : `${subSurface} hover:border-[#3478FF]/60`
+                            }`}
+                          >
+                            <div
+                              onClick={() => onSpeak(vf.word, 'en-US', cardSpeakKey)}
+                              className="flex flex-col justify-between gap-2.5 h-full"
                             >
-                              {vf.formCode}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onSpeak(vf.word, 'en-US')}
-                              className={`p-1 rounded-lg ${quietText} hover:text-[#3478FF]`}
-                              title={`Pronounce ${vf.word}`}
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                          <div>
-                            <button
-                              type="button"
-                              onClick={() => onSelectWord(vf.word)}
-                              className="text-lg font-extrabold text-left hover:text-[#3478FF] dark:hover:text-[#43D5ED] transition-colors leading-tight"
-                            >
-                              {vf.word}
-                            </button>
-                            <div className="text-xs font-bold font-[var(--font-bn)] mt-1 text-emerald-500 dark:text-emerald-400">
-                              {vf.targetMeaning}
+                              <div className="flex items-center justify-between gap-1">
+                                <span
+                                  className={`font-mono text-xs font-extrabold ${
+                                    VERB_FORM_ACCENTS[vf.formCode] || 'text-[#3478FF]'
+                                  }`}
+                                >
+                                  {vf.formCode}
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSpeak(vf.word, 'en-US', cardSpeakKey);
+                                    }}
+                                    className={`p-1 rounded-lg ${isSpeaking ? 'text-[#38BDF8]' : `${quietText} hover:text-[#3478FF]`}`}
+                                    title={`Pronounce ${vf.word}`}
+                                  >
+                                    {isSpeaking ? <EqualizerBars /> : <Volume2 className="w-3.5 h-3.5" />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectWord(vf.word);
+                                    }}
+                                    className={`p-1 rounded-lg ${quietText} hover:text-[#3478FF]`}
+                                    title={`Translate "${vf.word}"`}
+                                  >
+                                    <ArrowUpRight className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-lg font-extrabold text-left hover:text-[#3478FF] dark:hover:text-[#43D5ED] transition-colors leading-tight">
+                                  {vf.word}
+                                </div>
+                                <div className="text-xs font-bold font-[var(--font-bn)] mt-1 text-emerald-500 dark:text-emerald-400">
+                                  {vf.targetMeaning}
+                                </div>
+                              </div>
+                              <div className={`text-[11px] font-medium ${quietText}`}>{vf.formLabel}</div>
                             </div>
-                          </div>
-                          <div className={`text-[11px] font-medium ${quietText}`}>{vf.formLabel}</div>
-                        </Card3D>
-                      ))}
+                          </Card3D>
+                        );
+                      })}
                     </div>
 
                     {/* Clean Sentence Examples for Each Form */}
@@ -597,57 +623,79 @@ export function TranslationInsights({
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {details.verbFormsSection.phrasalVerbs.map((pv, idx) => (
-                        <Card3D
-                          key={`${pv.phrase}-${idx}`}
-                          intensity={5}
-                          className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-colors hover:border-[#8855FF] ${subSurface}`}
-                        >
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => onSelectWord(pv.phrase)}
-                                className="text-base font-extrabold text-[#3478FF] dark:text-[#43D5ED] hover:underline text-left flex items-center gap-1"
-                              >
-                                <span>{pv.phrase}</span>
-                                <ArrowUpRight className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onSpeak(pv.phrase, 'en-US')}
-                                className={`p-1.5 rounded-lg shrink-0 ${quietText} hover:text-[#3478FF]`}
-                                title={`Pronounce "${pv.phrase}"`}
-                              >
-                                <Volume2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                            <div className="text-sm font-bold font-[var(--font-bn)] text-emerald-500 dark:text-emerald-400">
-                              {pv.meaningTarget}
-                            </div>
-                            <p className={`text-xs leading-relaxed ${mutedText}`}>{pv.meaningEn}</p>
-                          </div>
-
-                          <div
-                            className={`pt-2.5 border-t space-y-1 ${
-                              theme === 'dark' ? 'border-[#293652]/60' : 'border-[#E4E9F3]'
+                      {details.verbFormsSection.phrasalVerbs.map((pv, idx) => {
+                        const pvSpeakKey = `pv-card-${idx}`;
+                        const pvExSpeakKey = `pv-ex-${idx}`;
+                        const isSpeaking = speakingKey === pvSpeakKey || speakingKey === pvExSpeakKey;
+                        return (
+                          <Card3D
+                            key={`${pv.phrase}-${idx}`}
+                            intensity={5}
+                            className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-all ${
+                              isSpeaking
+                                ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/35 bg-[#3478FF]/12'
+                                : `${subSurface} hover:border-[#8855FF]`
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-2">
-                              <p className="text-xs font-medium leading-snug">{pv.exampleSource}</p>
-                              <button
-                                type="button"
-                                onClick={() => onSpeak(pv.exampleSource, 'en-US')}
-                                className={`p-1 rounded-md shrink-0 ${quietText} hover:text-[#3478FF]`}
-                                title="Listen to example"
-                              >
-                                <Volume2 className="w-3 h-3" />
-                              </button>
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => onSpeak(pv.phrase, 'en-US', pvSpeakKey)}
+                                  className="text-base font-extrabold text-[#3478FF] dark:text-[#43D5ED] hover:underline text-left flex items-center gap-1.5"
+                                  title={`Click to pronounce "${pv.phrase}"`}
+                                >
+                                  <span>{pv.phrase}</span>
+                                  {speakingKey === pvSpeakKey ? (
+                                    <EqualizerBars className="text-[#38BDF8]" />
+                                  ) : (
+                                    <Volume2 className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSelectWord(pv.phrase);
+                                  }}
+                                  className={`p-1.5 rounded-lg shrink-0 ${quietText} hover:text-[#3478FF]`}
+                                  title={`Open full profile for "${pv.phrase}"`}
+                                >
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                              <div className="text-sm font-bold font-[var(--font-bn)] text-emerald-500 dark:text-emerald-400">
+                                {pv.meaningTarget}
+                              </div>
+                              <p className={`text-xs leading-relaxed ${mutedText}`}>{pv.meaningEn}</p>
                             </div>
-                            <p className={`text-xs font-[var(--font-bn)] ${quietText}`}>{pv.exampleTarget}</p>
-                          </div>
-                        </Card3D>
-                      ))}
+
+                            <div
+                              className={`pt-2.5 border-t space-y-1 ${
+                                theme === 'dark' ? 'border-[#293652]/60' : 'border-[#E4E9F3]'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="text-xs font-medium leading-snug">{pv.exampleSource}</p>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSpeak(pv.exampleSource, 'en-US', pvExSpeakKey);
+                                  }}
+                                  className={`p-1 rounded-md shrink-0 ${
+                                    speakingKey === pvExSpeakKey ? 'text-[#38BDF8]' : `${quietText} hover:text-[#3478FF]`
+                                  }`}
+                                  title="Listen to example"
+                                >
+                                  {speakingKey === pvExSpeakKey ? <EqualizerBars /> : <Volume2 className="w-3 h-3" />}
+                                </button>
+                              </div>
+                              <p className={`text-xs font-[var(--font-bn)] ${quietText}`}>{pv.exampleTarget}</p>
+                            </div>
+                          </Card3D>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -885,27 +933,47 @@ export function TranslationInsights({
                     Synonyms (সমার্থক শব্দ)
                   </div>
                   <div className="divide-y divide-[#293652]/20">
-                    {details.synonyms?.map((syn, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => onSelectWord(syn.word)}
-                        className="w-full py-3 text-left flex items-start justify-between gap-4 hover:opacity-85 transition-opacity group"
-                      >
-                        <div>
-                          <div className="flex flex-wrap items-baseline gap-2.5">
-                            <span className="text-base font-bold group-hover:text-[#3478FF] dark:group-hover:text-[#43D5ED]">
-                              {syn.word}
-                            </span>
-                            <span className="text-sm font-bold font-[var(--font-bn)] text-emerald-600 dark:text-emerald-400">
-                              {syn.targetMeaning}
-                            </span>
+                    {details.synonyms?.map((syn, idx) => {
+                      const synKey = `syn-${idx}-${syn.word}`;
+                      const isSpeaking = speakingKey === synKey;
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => onSpeak(syn.word, 'en-US', synKey)}
+                          className={`w-full py-3 px-2 -mx-2 rounded-xl text-left flex items-start justify-between gap-4 transition-all cursor-pointer group ${
+                            isSpeaking ? 'bg-[#3478FF]/15 ring-1 ring-[#38BDF8]/50' : 'hover:bg-[#3478FF]/5'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-base font-bold group-hover:text-[#3478FF] dark:group-hover:text-[#43D5ED]">
+                                {syn.word}
+                              </span>
+                              {isSpeaking ? (
+                                <EqualizerBars className="text-[#38BDF8]" />
+                              ) : (
+                                <Volume2 className={`w-3.5 h-3.5 ${quietText} group-hover:text-[#3478FF]`} />
+                              )}
+                              <span className="text-sm font-bold font-[var(--font-bn)] text-emerald-600 dark:text-emerald-400">
+                                {syn.targetMeaning}
+                              </span>
+                            </div>
+                            <p className={`text-xs mt-1 ${mutedText}`}>{syn.nuance}</p>
                           </div>
-                          <p className={`text-xs mt-1 ${mutedText}`}>{syn.nuance}</p>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectWord(syn.word);
+                            }}
+                            className={`p-1.5 rounded-lg shrink-0 ${quietText} hover:text-[#3478FF]`}
+                            title={`Translate "${syn.word}"`}
+                          >
+                            <ArrowUpRight className="w-4 h-4" />
+                          </button>
                         </div>
-                        <ArrowUpRight className={`w-4 h-4 shrink-0 mt-1 ${quietText}`} />
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 </Card3D>
 
@@ -914,27 +982,47 @@ export function TranslationInsights({
                     Antonyms (বিপরীত শব্দ)
                   </div>
                   <div className="divide-y divide-[#293652]/20">
-                    {details.antonyms?.map((ant, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => onSelectWord(ant.word)}
-                        className="w-full py-3 text-left flex items-start justify-between gap-4 hover:opacity-85 transition-opacity group"
-                      >
-                        <div>
-                          <div className="flex flex-wrap items-baseline gap-2.5">
-                            <span className="text-base font-bold group-hover:text-[#3478FF] dark:group-hover:text-[#43D5ED]">
-                              {ant.word}
-                            </span>
-                            <span className="text-sm font-bold font-[var(--font-bn)] text-rose-600 dark:text-rose-400">
-                              {ant.targetMeaning}
-                            </span>
+                    {details.antonyms?.map((ant, idx) => {
+                      const antKey = `ant-${idx}-${ant.word}`;
+                      const isSpeaking = speakingKey === antKey;
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => onSpeak(ant.word, 'en-US', antKey)}
+                          className={`w-full py-3 px-2 -mx-2 rounded-xl text-left flex items-start justify-between gap-4 transition-all cursor-pointer group ${
+                            isSpeaking ? 'bg-[#3478FF]/15 ring-1 ring-[#38BDF8]/50' : 'hover:bg-[#3478FF]/5'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-base font-bold group-hover:text-[#3478FF] dark:group-hover:text-[#43D5ED]">
+                                {ant.word}
+                              </span>
+                              {isSpeaking ? (
+                                <EqualizerBars className="text-[#38BDF8]" />
+                              ) : (
+                                <Volume2 className={`w-3.5 h-3.5 ${quietText} group-hover:text-[#3478FF]`} />
+                              )}
+                              <span className="text-sm font-bold font-[var(--font-bn)] text-rose-600 dark:text-rose-400">
+                                {ant.targetMeaning}
+                              </span>
+                            </div>
+                            <p className={`text-xs mt-1 ${mutedText}`}>{ant.nuance}</p>
                           </div>
-                          <p className={`text-xs mt-1 ${mutedText}`}>{ant.nuance}</p>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectWord(ant.word);
+                            }}
+                            className={`p-1.5 rounded-lg shrink-0 ${quietText} hover:text-[#3478FF]`}
+                            title={`Translate "${ant.word}"`}
+                          >
+                            <ArrowUpRight className="w-4 h-4" />
+                          </button>
                         </div>
-                        <ArrowUpRight className={`w-4 h-4 shrink-0 mt-1 ${quietText}`} />
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 </Card3D>
               </div>
@@ -966,40 +1054,70 @@ export function TranslationInsights({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {details.wordFamily.members?.map((member, idx) => (
-                    <Card3D key={idx} intensity={5}>
-                      <button
-                        type="button"
-                        onClick={() => onSelectWord(member.word)}
-                        className={`w-full h-full text-left p-5 rounded-2xl border transition-colors hover:border-[#3478FF] flex flex-col justify-between space-y-3 ${subSurface}`}
-                      >
-                        <div>
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className={quietText}>
-                              {member.partOfSpeech} · {member.relation}
-                            </span>
-                            <ArrowUpRight className="w-3.5 h-3.5 text-[#3478FF] dark:text-[#43D5ED]" />
+                  {details.wordFamily.members?.map((member, idx) => {
+                    const wfKey = `wf-ins-${idx}-${member.word}`;
+                    const isSpeaking = speakingKey === wfKey;
+                    return (
+                      <Card3D key={idx} intensity={5}>
+                        <div
+                          onClick={() => onSpeak(member.word, 'en-US', wfKey)}
+                          className={`w-full h-full text-left p-5 rounded-2xl border transition-all flex flex-col justify-between space-y-3 cursor-pointer ${
+                            isSpeaking
+                              ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/35 bg-[#3478FF]/15'
+                              : `${subSurface} hover:border-[#3478FF]`
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className={quietText}>
+                                {member.partOfSpeech} · {member.relation}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSpeak(member.word, 'en-US', wfKey);
+                                  }}
+                                  className={`p-1 rounded-lg ${isSpeaking ? 'text-[#38BDF8]' : `${quietText} hover:text-[#3478FF]`}`}
+                                  title={`Pronounce ${member.word}`}
+                                >
+                                  {isSpeaking ? <EqualizerBars /> : <Volume2 className="w-3.5 h-3.5" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSelectWord(member.word);
+                                  }}
+                                  className="p-1 rounded-lg text-[#3478FF] dark:text-[#43D5ED] hover:bg-[#3478FF]/10"
+                                  title={`Open "${member.word}"`}
+                                >
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="text-lg font-extrabold mt-1 text-[#3478FF] dark:text-[#43D5ED]">
+                              {member.word}
+                            </div>
+                            <div className="text-sm font-bold font-[var(--font-bn)] mt-0.5">
+                              {member.targetMeaning}
+                            </div>
                           </div>
-                          <div className="text-lg font-extrabold mt-1 text-[#3478FF] dark:text-[#43D5ED]">
-                            {member.word}
-                          </div>
-                          <div className="text-sm font-bold font-[var(--font-bn)] mt-0.5">
-                            {member.targetMeaning}
-                          </div>
+                          {member.exampleSource && (
+                            <div
+                              className={`pt-2.5 border-t text-xs space-y-0.5 ${
+                                theme === 'dark' ? 'border-[#293652]/60' : 'border-[#E4E9F3]'
+                              }`}
+                            >
+                              <p>{member.exampleSource}</p>
+                              <p className={`font-[var(--font-bn)] ${mutedText}`}>{member.exampleTarget}</p>
+                            </div>
+                          )}
                         </div>
-                        {member.exampleSource && (
-                          <div
-                            className={`pt-2.5 border-t text-xs space-y-0.5 ${
-                              theme === 'dark' ? 'border-[#293652]/60' : 'border-[#E4E9F3]'
-                            }`}
-                          >
-                            <p>{member.exampleSource}</p>
-                            <p className={`font-[var(--font-bn)] ${mutedText}`}>{member.exampleTarget}</p>
-                          </div>
-                        )}
-                      </button>
-                    </Card3D>
-                  ))}
+                      </Card3D>
+                    );
+                  })}
                 </div>
               </>
             ) : (

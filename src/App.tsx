@@ -30,22 +30,57 @@ import {
   Clock,
   CheckCircle2,
   Database,
+  Globe2,
+  Zap,
+  Contrast,
+  Camera,
+  Upload,
+  FlipHorizontal2,
+  ShieldAlert,
+  ShieldCheck,
+  Gauge,
+  MessagesSquare,
+  Download,
+  Orbit,
+  LayoutGrid,
+  ChevronDown,
+  Loader2,
+  AudioLines,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type {
+  ContextSceneId,
+  ConversationTurn,
   QuickTranslationResult,
   RichDictionaryResult,
   RichTranslationResult,
+  ToneVariantKey,
   TranslationDetailsResult,
+  VisionTranslateResult,
   WritingAssistResult,
 } from './types/language';
 import { getInstantWordSuggestions } from './data/wordSuggestions';
+import {
+  getLanguageByCode,
+  getSpeechCodeForLang,
+  isRtlLanguage,
+} from './data/languages';
 import { TranslationInsights } from './components/TranslationInsights';
 import { IeltsStoryStudio } from './components/IeltsStoryStudio';
 import { AdminModal, BrandEmblem, type BrandConfig } from './components/AdminModal';
 import { Card3D } from './components/Card3D';
 import { WritingFeedbackBar } from './components/WritingFeedbackBar';
+import { NeuralPrism3D } from './components/NeuralPrism3D';
+import { WordGalaxy3D } from './components/WordGalaxy3D';
+import { LanguagePickerModal, recordRecentLanguage } from './components/LanguagePickerModal';
+import { FaceToFaceMode } from './components/FaceToFaceMode';
+import { PronunciationCoach } from './components/PronunciationCoach';
+import { EqualizerBars } from './components/EqualizerBars';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { useSmartSpeech, VOICE_PROFILES } from './hooks/useSmartSpeech';
+import { downloadStudySheetCsv, downloadStudySheetMarkdown } from './utils/studyExport';
 import {
   auth,
   signInWithGoogle,
@@ -93,142 +128,42 @@ interface WordFamilyTabResult {
   relations: Array<{ word: string; relation: string; meaning: string }>;
 }
 
-const LANGUAGES = [
-  { code: 'en', name: 'English', speechCode: 'en-US' },
-  { code: 'bn', name: 'Bengali (বাংলা)', speechCode: 'bn-BD' },
-  { code: 'hi', name: 'Hindi (हिन्दी)', speechCode: 'hi-IN' },
-  { code: 'es', name: 'Spanish (Español)', speechCode: 'es-ES' },
-  { code: 'fr', name: 'French (Français)', speechCode: 'fr-FR' },
-  { code: 'de', name: 'German (Deutsch)', speechCode: 'de-DE' },
-  { code: 'ar', name: 'Arabic (العربية)', speechCode: 'ar-SA' },
-  { code: 'ja', name: 'Japanese (日本語)', speechCode: 'ja-JP' },
-  { code: 'zh', name: 'Chinese (中文)', speechCode: 'zh-CN' },
+const CONTEXT_SCENES: ContextSceneId[] = [
+  'Everyday',
+  'IELTS Academic',
+  'Corporate Email',
+  'Hospital / Emergency',
+  'Airport / Travel',
+  'Legal / Formal',
+  'Street Slang',
+];
+
+const TONE_OPTIONS: Array<{ key: ToneVariantKey; label: string }> = [
+  { key: 'standard', label: 'Standard' },
+  { key: 'casual', label: 'Casual' },
+  { key: 'corporate', label: 'Corporate' },
+  { key: 'ieltsBand8', label: 'IELTS 8.5' },
 ];
 
 const BRAND_STORAGE_KEY = 'aurora3d_brand_config_v1';
 const VOICE_STORAGE_KEY = 'aurora3d_voice_profile_v1';
+const PREFS_STORAGE_KEY = 'aurora3d_ui_prefs_v1';
 
-interface VoiceProfile {
-  id: string;
-  name: string;
-  gender: 'female' | 'male';
-  label: string;
-  accentHint?: string;
-  pitch: number;
-  rate: number;
-  preferredNames: string[];
-  previewSample: string;
-}
+const LEGACY_VOICE_MAP: Record<string, string> = {
+  aria: 'aria-us',
+  clara: 'clara-uk',
+  maya: 'maya-warm',
+  liam: 'liam-uk',
+  noah: 'noah-us',
+};
 
-const VOICE_PROFILES: VoiceProfile[] = [
-  // 3 Female / Girl Voices (Default: Aria)
-  {
-    id: 'aria',
-    name: 'Aria',
-    gender: 'female',
-    label: 'Aria · Girl (Warm US)',
-    accentHint: 'en-US',
-    pitch: 1.14,
-    rate: 0.96,
-    preferredNames: ['aria', 'jenny', 'samantha', 'zira', 'ava', 'allison', 'google us english', 'female'],
-    previewSample: 'Hi, I am Aria. Ready to translate clearly for you.',
-  },
-  {
-    id: 'clara',
-    name: 'Clara',
-    gender: 'female',
-    label: 'Clara · Girl (British IELTS)',
-    accentHint: 'en-GB',
-    pitch: 1.05,
-    rate: 0.92,
-    preferredNames: ['google uk english female', 'sonia', 'libby', 'serena', 'kate', 'martha', 'hazel', 'susan', 'female'],
-    previewSample: 'Hello, I am Clara. Let us practise crisp British pronunciation.',
-  },
-  {
-    id: 'maya',
-    name: 'Maya',
-    gender: 'female',
-    label: 'Maya · Girl (Soft & Melodic)',
-    accentHint: 'en-AU',
-    pitch: 1.24,
-    rate: 0.94,
-    preferredNames: ['karen', 'moira', 'victoria', 'tessa', 'fiona', 'nabanita', 'tanisha', 'veena', 'heera', 'female'],
-    previewSample: 'Hi there, I am Maya with a gentle and smooth reading voice.',
-  },
-  // 2 Male / Boy Voices
-  {
-    id: 'liam',
-    name: 'Liam',
-    gender: 'male',
-    label: 'Liam · Boy (Deep & Calm)',
-    accentHint: 'en-US',
-    pitch: 0.78,
-    rate: 0.94,
-    preferredNames: ['david', 'guy', 'alex', 'mark', 'matthew', 'fred', 'pradeep', 'bashkar', 'ravi', 'male'],
-    previewSample: 'Hello, I am Liam. I will read your translations in a calm voice.',
-  },
-  {
-    id: 'noah',
-    name: 'Noah',
-    gender: 'male',
-    label: 'Noah · Boy (British Crisp)',
-    accentHint: 'en-GB',
-    pitch: 0.86,
-    rate: 0.96,
-    preferredNames: ['google uk english male', 'daniel', 'ryan', 'george', 'arthur', 'oliver', 'james', 'male'],
-    previewSample: 'Hey, I am Noah. Let us explore words with a sharp British tone.',
-  },
-];
-
-const FEMALE_VOICE_HINTS = /female|woman|girl|samantha|zira|aria|jenny|sonia|libby|karen|moira|victoria|tessa|kate|serena|hazel|susan|fiona|ava|allison|nabanita|tanisha|heera|veena/i;
-const MALE_VOICE_HINTS = /\bmale\b|man|boy|david|daniel|alex|guy|ryan|mark|matthew|george|arthur|oliver|fred|james|pradeep|bashkar|ravi/i;
-
-function pickVoiceForProfile(
-  voices: SpeechSynthesisVoice[],
-  targetBcp47: string,
-  profile: VoiceProfile
-): SpeechSynthesisVoice | null {
-  if (!voices.length) return null;
-  const baseLang = targetBcp47.split('-')[0].toLowerCase();
-
-  // For English, honor the voice profile's regional accent (US/UK/AU) unless UK Audio was explicitly requested
-  const desiredBcp47 =
-    baseLang === 'en' && targetBcp47.toLowerCase() === 'en-us' && profile.accentHint
-      ? profile.accentHint
-      : targetBcp47;
-
-  const langPool = voices.filter((v) => v.lang.toLowerCase().startsWith(baseLang));
-  const pool = langPool.length > 0 ? langPool : voices;
-
-  // 1. Exact preferred voice name match inside language pool
-  for (const hint of profile.preferredNames) {
-    const found = pool.find((v) => v.name.toLowerCase().includes(hint));
-    if (found) return found;
-  }
-
-  // 2. Gender heuristic match inside desired region first, then full language pool
-  const genderRegex = profile.gender === 'female' ? FEMALE_VOICE_HINTS : MALE_VOICE_HINTS;
-  const oppositeRegex = profile.gender === 'female' ? MALE_VOICE_HINTS : FEMALE_VOICE_HINTS;
-
-  const regionGenderMatch = pool.find(
-    (v) => v.lang.toLowerCase() === desiredBcp47.toLowerCase() && genderRegex.test(v.name)
-  );
-  if (regionGenderMatch) return regionGenderMatch;
-
-  const anyGenderMatch = pool.find((v) => genderRegex.test(v.name));
-  if (anyGenderMatch) return anyGenderMatch;
-
-  // 3. Avoid opposite gender if possible
-  const nonOppositeRegion = pool.find(
-    (v) => v.lang.toLowerCase() === desiredBcp47.toLowerCase() && !oppositeRegex.test(v.name)
-  );
-  if (nonOppositeRegion) return nonOppositeRegion;
-
-  const exactRegion = pool.find((v) => v.lang.toLowerCase() === desiredBcp47.toLowerCase());
-  if (exactRegion) return exactRegion;
-
-  return pool[0] || null;
-}
+const VOICE_PREVIEW_SAMPLES: Record<string, string> = {
+  'clara-uk': 'Hello, I am Clara. Let us practise crisp British pronunciation.',
+  'aria-us': 'Hi, I am Aria. Ready to translate clearly for you.',
+  'maya-warm': 'Hi there, I am Maya with a smooth and clear voice.',
+  'liam-uk': 'Hello, I am Liam. I will read your translations clearly.',
+  'noah-us': 'Hey, I am Noah. Let us explore words together.',
+};
 
 const POS_COLOR_MAP: Record<string, string> = {
   noun: 'text-blue-400 border-blue-500/30 bg-blue-500/10',
@@ -306,8 +241,79 @@ async function apiPost<T>(url: string, body: unknown, signal?: AbortSignal): Pro
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [activeTab, setActiveTab] = useState<
-    'translate' | 'dictionary' | 'vocabulary' | 'grammar' | 'wordfamily' | 'learning' | 'history'
-  >('translate');
+    'translate' | 'conversation' | 'dictionary' | 'vocabulary' | 'grammar' | 'wordfamily' | 'learning' | 'history'
+  >(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('tab');
+      const allowed = new Set([
+        'translate',
+        'conversation',
+        'dictionary',
+        'vocabulary',
+        'grammar',
+        'wordfamily',
+        'learning',
+        'history',
+      ]);
+      if (param && allowed.has(param)) {
+        return param as
+          | 'translate'
+          | 'conversation'
+          | 'dictionary'
+          | 'vocabulary'
+          | 'grammar'
+          | 'wordfamily'
+          | 'learning'
+          | 'history';
+      }
+    } catch {
+      // ignore URL errors
+    }
+    return 'translate';
+  });
+
+  // Accessibility & Performance Controls (Zero-Lag, High-Contrast, Font Scaler)
+  const [zeroLagMode, setZeroLagMode] = useState<boolean>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) || '{}') as { zeroLagMode?: boolean };
+      return Boolean(saved.zeroLagMode);
+    } catch {
+      return false;
+    }
+  });
+  const [highContrastMode, setHighContrastMode] = useState<boolean>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) || '{}') as { highContrastMode?: boolean };
+      return Boolean(saved.highContrastMode);
+    } catch {
+      return false;
+    }
+  });
+  const [fontScale, setFontScale] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) || '{}') as { fontScale?: number };
+      return typeof saved.fontScale === 'number' && saved.fontScale >= 0.85 && saved.fontScale <= 1.25
+        ? saved.fontScale
+        : 1;
+    } catch {
+      return 1;
+    }
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('zero-lag-mode', zeroLagMode);
+    root.classList.toggle('high-contrast-mode', highContrastMode);
+    root.style.setProperty('--ui-font-scale', String(fontScale));
+    try {
+      localStorage.setItem(
+        PREFS_STORAGE_KEY,
+        JSON.stringify({ zeroLagMode, highContrastMode, fontScale })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [zeroLagMode, highContrastMode, fontScale]);
 
   // Admin Brand & Custom Logo State (persisted in localStorage)
   const [adminOpen, setAdminOpen] = useState(false);
@@ -329,15 +335,18 @@ export default function App() {
     }
   }, [brand]);
 
-  // Selected TTS Voice Profile (3 Girl/Female + 2 Boy/Male — Initially Female 'aria')
+  // Selected TTS Voice Profile (3 Girl/Female + 2 Boy/Male — Initially Female 'clara-uk')
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(VOICE_STORAGE_KEY);
-      if (saved && VOICE_PROFILES.some((v) => v.id === saved)) return saved;
+      if (saved) {
+        const mapped = LEGACY_VOICE_MAP[saved] || saved;
+        if (VOICE_PROFILES.some((v) => v.id === mapped)) return mapped;
+      }
     } catch {
       // Ignore storage errors
     }
-    return 'aria';
+    return 'clara-uk';
   });
 
   useEffect(() => {
@@ -352,6 +361,9 @@ export default function App() {
     () => VOICE_PROFILES.find((v) => v.id === selectedVoiceId) || VOICE_PROFILES[0],
     [selectedVoiceId]
   );
+
+  // Universal Speech Engine (Browser native voice + Automatic Backend Gemini TTS for Bengali/All Languages + 0.65x Slow)
+  const { speakingKey, loadingAudioKey, speakText, stopSpeech } = useSmartSpeech(selectedVoiceId);
 
   // Persistent instant caches (< 3ms repeat & seeded lookups across reloads)
   const quickCacheRef = useRef<PersistentFastCache<QuickTranslationResult>>(quickPersistentCache);
@@ -636,10 +648,29 @@ export default function App() {
     []
   );
 
-  // Translation State (Two-Stage Progressive)
+  // Translation State (Two-Stage Progressive + 2050 Spatial Features)
   const [sourceText, setSourceText] = useState('');
-  const [sourceLang, setSourceLang] = useState('en');
+  const [sourceLang, setSourceLang] = useState('auto');
   const [targetLang, setTargetLang] = useState('bn');
+  const [contextScene, setContextScene] = useState<ContextSceneId>('Everyday');
+  const [activeTone, setActiveTone] = useState<ToneVariantKey>('standard');
+  const [xrayFlipped, setXrayFlipped] = useState(false);
+  const [micLangMode, setMicLangMode] = useState<'auto' | 'en-US' | 'bn-BD'>('auto');
+  const [langPickerMode, setLangPickerMode] = useState<null | 'source' | 'target' | 'f2fA' | 'f2fB'>(null);
+  const [f2fLangA, setF2fLangA] = useState('bn');
+  const [f2fLangB, setF2fLangB] = useState('en');
+  const [coachOpen, setCoachOpen] = useState(false);
+  const [familyViewMode, setFamilyViewMode] = useState<'galaxy' | 'grid'>('galaxy');
+
+  // Multimodal Drop-to-Prism Vision OCR & Audio Clip Fallback State
+  const [visionLoading, setVisionLoading] = useState(false);
+  const [visionSummaryBn, setVisionSummaryBn] = useState<string | null>(null);
+  const [isDragOverPrism, setIsDragOverPrism] = useState(false);
+  const [sttUploading, setSttUploading] = useState(false);
+  const visionFileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+
   const [quickLoading, setQuickLoading] = useState(false);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [translationResult, setTranslationResult] = useState<RichTranslationResult | null>(null);
@@ -649,7 +680,6 @@ export default function App() {
   const [isListening, setIsListening] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
-  const [speakingKey, setSpeakingKey] = useState<string | null>(null);
   const [showTranslateSuggestions, setShowTranslateSuggestions] = useState(false);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
 
@@ -662,7 +692,6 @@ export default function App() {
   const skipGrammarAnalyzeTextRef = useRef<string | null>(null);
   const storiesSectionRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
-  const speakTimerRef = useRef<number | null>(null);
   const [wordTrail, setWordTrail] = useState<string[]>([]);
 
   // Dictionary State (Auto-search)
@@ -798,7 +827,7 @@ export default function App() {
       });
     }
 
-    if (sourceLang === 'en' && sourceText.trim().length > 0) {
+    if ((sourceLang === 'en' || sourceLang === 'auto') && sourceText.trim().length > 0) {
       const dictMatches = getInstantWordSuggestions(sourceText, 5);
       for (const d of dictMatches) {
         if (seen.has(d.word.toLowerCase())) continue;
@@ -941,11 +970,19 @@ export default function App() {
   }, [grammarInput, activeTab]);
 
   // ============================================================================
-  // PROGRESSIVE TWO-STAGE TRANSLATION (Stage 1 ~1s + Banglish Dual Auto-Convert)
+  // PROGRESSIVE TWO-STAGE TRANSLATION (2050 Auto-Detect + Context Scene + Banglish)
   // ============================================================================
   const executeTranslation = useCallback(
-    async (textToTranslate: string, src: string, tgt: string, force = false, silent = false) => {
+    async (
+      textToTranslate: string,
+      src: string,
+      tgt: string,
+      force = false,
+      silent = false,
+      sceneOverride?: ContextSceneId
+    ) => {
       const cleaned = textToTranslate.trim();
+      const activeScene = sceneOverride ?? contextScene;
       if (!cleaned) {
         translateAbortRef.current?.abort();
         setTranslationResult(null);
@@ -957,7 +994,7 @@ export default function App() {
         return;
       }
 
-      const key = `v2::${src}::${tgt}::${cleaned.toLowerCase()}`;
+      const key = `v3::${src}::${tgt}::${activeScene.toLowerCase()}::${cleaned.toLowerCase()}`;
       const detailsKey = `${src}::${tgt}::${cleaned.toLowerCase()}`;
       const detailsCacheKey = `v4::${detailsKey}`;
       if (!force && lastTranslatedKeyRef.current === key) return;
@@ -969,6 +1006,8 @@ export default function App() {
       if (!silent) {
         setTranslationError(null);
         setDetailsError(null);
+        setActiveTone('standard');
+        setXrayFlipped(false);
       }
 
       // Instant client cache hit?
@@ -982,9 +1021,9 @@ export default function App() {
         recordSavedPhrase({
           text: cleaned,
           translatedText: cachedQuick.translatedText,
-          englishText: cachedQuick.exactEnglish || (src === 'en' && !cachedQuick.isBanglish ? cleaned : ''),
+          englishText: cachedQuick.exactEnglish || ((src === 'en' || cachedQuick.detectedSourceLang === 'en') && !cachedQuick.isBanglish ? cleaned : ''),
           bengaliText: cachedQuick.exactBengali || (tgt === 'bn' ? cachedQuick.translatedText : ''),
-          sourceLang: src,
+          sourceLang: cachedQuick.detectedSourceLang || src,
           targetLang: tgt,
           entryType: cachedQuick.isBanglish ? 'Banglish' : 'Translation',
           isBanglish: cachedQuick.isBanglish,
@@ -1012,7 +1051,7 @@ export default function App() {
         ? Promise.resolve(cachedQuick)
         : apiPost<QuickTranslationResult>(
             '/api/translate/quick',
-            { text: cleaned, sourceLang: src, targetLang: tgt },
+            { text: cleaned, sourceLang: src, targetLang: tgt, contextScene: activeScene },
             controller.signal
           );
 
@@ -1053,9 +1092,9 @@ export default function App() {
           recordSavedPhrase({
             text: cleaned,
             translatedText: quickData.translatedText,
-            englishText: quickData.exactEnglish || (src === 'en' && !quickData.isBanglish ? cleaned : ''),
+            englishText: quickData.exactEnglish || ((src === 'en' || quickData.detectedSourceLang === 'en') && !quickData.isBanglish ? cleaned : ''),
             bengaliText: quickData.exactBengali || (tgt === 'bn' ? quickData.translatedText : ''),
-            sourceLang: src,
+            sourceLang: quickData.detectedSourceLang || src,
             targetLang: tgt,
             entryType: quickData.isBanglish ? 'Banglish' : 'Translation',
             isBanglish: quickData.isBanglish,
@@ -1090,7 +1129,7 @@ export default function App() {
           setDetailsLoading(false);
         });
     },
-    [recordSavedPhrase]
+    [recordSavedPhrase, contextScene]
   );
 
   // Auto-translate while typing (0ms instant if cached, 520ms smart debounce)
@@ -1117,18 +1156,18 @@ export default function App() {
     }
     skipAutoTranslateTextRef.current = null;
 
-    const key = `v2::${sourceLang}::${targetLang}::${cleanedLower}`;
+    const key = `v3::${sourceLang}::${targetLang}::${contextScene.toLowerCase()}::${cleanedLower}`;
     if (quickCacheRef.current.has(key)) {
-      executeTranslation(cleaned, sourceLang, targetLang, false);
+      executeTranslation(cleaned, sourceLang, targetLang, false, false, contextScene);
       return;
     }
 
     const timer = window.setTimeout(() => {
-      executeTranslation(cleaned, sourceLang, targetLang, false);
+      executeTranslation(cleaned, sourceLang, targetLang, false, false, contextScene);
     }, 520);
 
     return () => window.clearTimeout(timer);
-  }, [sourceText, sourceLang, targetLang, executeTranslation]);
+  }, [sourceText, sourceLang, targetLang, contextScene, executeTranslation]);
 
   const handleSelectWordForTranslation = (word: string) => {
     const cleaned = word.trim();
@@ -1141,47 +1180,135 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSwapLanguages = () => {
+  const handleSwapLanguages = useCallback(() => {
+    const resolvedCurrentSource =
+      sourceLang === 'auto' ? translationResult?.detectedSourceLang || 'en' : sourceLang;
     const nextSource = targetLang;
-    const nextTarget = sourceLang;
+    const nextTarget = resolvedCurrentSource === targetLang ? 'en' : resolvedCurrentSource;
     const nextText = translationResult?.translatedText || sourceText;
     setSourceLang(nextSource);
     setTargetLang(nextTarget);
+    recordRecentLanguage(nextSource);
+    recordRecentLanguage(nextTarget);
     if (nextText) setSourceText(nextText);
+  }, [sourceLang, targetLang, translationResult, sourceText]);
+
+  const resolvedMicLang = useMemo(() => {
+    if (micLangMode === 'bn-BD') return 'bn-BD';
+    if (micLangMode === 'en-US') return 'en-US';
+    if (sourceLang === 'bn') return 'bn-BD';
+    if (sourceLang === 'auto') {
+      return translationResult?.detectedSourceLang
+        ? getSpeechCodeForLang(translationResult.detectedSourceLang)
+        : 'en-US';
+    }
+    return getSpeechCodeForLang(sourceLang);
+  }, [micLangMode, sourceLang, translationResult?.detectedSourceLang]);
+
+  const cycleMicLangMode = () => {
+    setMicLangMode((prev) => (prev === 'auto' ? 'bn-BD' : prev === 'bn-BD' ? 'en-US' : 'auto'));
   };
 
-  // Voice Input with Live Animated Waveform & Real-Time Interim Transcript
+  // Voice Input with Live Animated Waveform + Explicit Bengali (bn-BD) + Backend Gemini STT Fallback
   const stopVoiceInput = useCallback(() => {
     try {
       recognitionRef.current?.stop();
     } catch {
       // Ignore stop errors
     }
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    } catch {
+      // Ignore recorder errors
+    }
     recognitionRef.current = null;
+    mediaRecorderRef.current = null;
     setIsListening(false);
   }, []);
 
-  const handleVoiceInput = () => {
+  const transcribeAudioBlobToSource = useCallback(
+    async (blob: Blob) => {
+      setSttUploading(true);
+      setVoiceFeedback(null);
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Could not read audio file.'));
+          reader.readAsDataURL(blob);
+        });
+        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        const res = await apiPost<{ transcript: string }>('/api/stt', {
+          audioBase64: base64,
+          mimeType: blob.type || 'audio/webm',
+          langHint: resolvedMicLang,
+        });
+        if (res.transcript?.trim()) {
+          const cleaned = res.transcript.trim();
+          setSourceText(cleaned);
+          setLiveTranscript(cleaned);
+          executeTranslation(cleaned, sourceLang, targetLang, true);
+        } else {
+          setVoiceFeedback('Could not detect speech in audio clip. Try speaking a bit louder.');
+        }
+      } catch (err) {
+        setVoiceFeedback(err instanceof Error ? err.message : 'Audio transcription failed.');
+      } finally {
+        setSttUploading(false);
+      }
+    },
+    [resolvedMicLang, executeTranslation, sourceLang, targetLang]
+  );
+
+  const startMediaRecorderFallback = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceFeedback('Direct mic unavailable here — use the Upload Audio button beside the mic for instant AI speech transcription.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks: BlobPart[] = [];
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      setIsListening(true);
+      setLiveTranscript('Recording voice clip (click Stop to transcribe)...');
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setIsListening(false);
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size > 200) {
+          void transcribeAudioBlobToSource(blob);
+        }
+      };
+      recorder.start();
+    } catch {
+      setIsListening(false);
+      setVoiceFeedback('Browser mic blocked inside iframe — click the Audio Upload icon beside Mic to transcribe any voice clip!');
+    }
+  }, [transcribeAudioBlobToSource]);
+
+  const handleVoiceInput = useCallback(() => {
     setVoiceFeedback(null);
+    if (isListening) {
+      stopVoiceInput();
+      return;
+    }
+
+    stopSpeech();
+
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
         .SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
 
     if (!SpeechRec) {
-      setVoiceFeedback('Voice input requires Chrome, Edge, or Safari with Speech Recognition enabled.');
+      void startMediaRecorderFallback();
       return;
-    }
-
-    if (isListening) {
-      stopVoiceInput();
-      return;
-    }
-
-    // Stop any active TTS before listening so mic doesn't hear speaker output
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      setSpeakingKey(null);
     }
 
     try {
@@ -1201,8 +1328,7 @@ export default function App() {
         abort?: () => void;
       };
 
-      const langObj = LANGUAGES.find((l) => l.code === sourceLang);
-      recognition.lang = langObj?.speechCode || 'en-US';
+      recognition.lang = resolvedMicLang;
       recognition.interimResults = true;
       recognition.continuous = false;
       recognition.maxAlternatives = 1;
@@ -1239,15 +1365,15 @@ export default function App() {
 
       recognition.onerror = (event) => {
         const code = event?.error || '';
-        if (code === 'not-allowed' || code === 'service-not-allowed') {
-          setVoiceFeedback('Microphone permission was blocked. Please allow mic access in your browser bar.');
-        } else if (code === 'no-speech') {
-          setVoiceFeedback('No speech detected. Click the mic and speak clearly.');
-        } else if (code !== 'aborted') {
-          setVoiceFeedback(`Voice capture issue (${code || 'unavailable'}). Please try again.`);
-        }
         setIsListening(false);
         recognitionRef.current = null;
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          void startMediaRecorderFallback();
+        } else if (code === 'no-speech') {
+          setVoiceFeedback(`No speech detected (${resolvedMicLang}). Tap mic and speak clearly.`);
+        } else if (code !== 'aborted') {
+          void startMediaRecorderFallback();
+        }
       };
 
       recognition.onend = () => {
@@ -1261,9 +1387,48 @@ export default function App() {
       recognition.start();
     } catch {
       setIsListening(false);
-      setVoiceFeedback('Could not start microphone right now. Please check browser mic permission.');
+      void startMediaRecorderFallback();
     }
-  };
+  }, [isListening, stopVoiceInput, stopSpeech, resolvedMicLang, executeTranslation, sourceLang, targetLang, startMediaRecorderFallback]);
+
+  // Drop-to-Prism Multimodal Image & Document OCR Translation (/api/translate/vision)
+  const handleVisionImageFile = useCallback(
+    async (file: File | null | undefined) => {
+      if (!file || !file.type.startsWith('image/')) return;
+      setVisionLoading(true);
+      setVisionSummaryBn(null);
+      setTranslationError(null);
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Failed to read image.'));
+          reader.readAsDataURL(file);
+        });
+        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+        const data = await apiPost<VisionTranslateResult>('/api/translate/vision', {
+          imageBase64: base64,
+          mimeType: file.type,
+          targetLang,
+        });
+        if (data.extractedText?.trim()) {
+          setSourceText(data.extractedText.trim());
+          setVisionSummaryBn(
+            data.contextSummaryBn ||
+              `Detected ${data.detectedLangName || 'text'} from image → translated automatically.`
+          );
+          executeTranslation(data.extractedText.trim(), sourceLang, targetLang, true);
+        } else {
+          setTranslationError('No readable text detected in that image. Try a clearer photo.');
+        }
+      } catch (err) {
+        setTranslationError(err instanceof Error ? err.message : 'Image translation failed.');
+      } finally {
+        setVisionLoading(false);
+      }
+    },
+    [targetLang, sourceLang, executeTranslation]
+  );
 
   // ============================================================================
   // AUTO-LOOKUP DICTIONARY (ZERO CLICK NEEDED)
@@ -1461,82 +1626,61 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [familyRoot, activeTab, runWordFamily]);
 
-  // Preload browser speech voices on mount so Listen works reliably on first click
-  useEffect(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.getVoices();
-    const handleVoices = () => window.speechSynthesis.getVoices();
-    window.speechSynthesis.addEventListener?.('voiceschanged', handleVoices);
-    return () => {
-      window.speechSynthesis.removeEventListener?.('voiceschanged', handleVoices);
-      if (speakTimerRef.current !== null) window.clearTimeout(speakTimerRef.current);
-      window.speechSynthesis.cancel();
-    };
+  const effectiveSourceLang =
+    sourceLang === 'auto' ? translationResult?.detectedSourceLang || 'en' : sourceLang;
+  const sourceLangMeta = getLanguageByCode(sourceLang);
+  const targetLangMeta = getLanguageByCode(targetLang);
+
+  const activeTranslatedText = useMemo(() => {
+    if (!translationResult) return '';
+    if (activeTone === 'standard') return translationResult.translatedText;
+    const variant = translationResult.toneVariants?.[activeTone];
+    return variant && variant.trim().length > 0 ? variant : translationResult.translatedText;
+  }, [translationResult, activeTone]);
+
+  const copyToClipboard = useCallback((text: string, key: string) => {
+    if (!text) return;
+    navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
   }, []);
 
-  // Reliable Text-to-Speech helper with 5 selectable voices (3 Girl + 2 Boy, Female default)
-  const speakText = useCallback(
-    (text: string, langCode = 'en-US', controlKey?: string, overrideProfile?: VoiceProfile) => {
-      const cleaned = text?.trim();
-      if (!cleaned || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-
-      const synth = window.speechSynthesis;
-      const profile = overrideProfile || activeVoiceProfile;
-      const activeKey = controlKey || `${langCode}:${cleaned.slice(0, 24)}`;
-
-      // Clicking the currently playing button toggles audio off cleanly
-      if (speakingKey === activeKey && synth.speaking) {
-        synth.cancel();
-        setSpeakingKey(null);
-        return;
+  // Power-User Global Keyboard Shortcuts (Ctrl/Cmd+Enter, Ctrl/Cmd+Shift+C, Ctrl/Cmd+Shift+S, Ctrl/Cmd+M)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (e.key === 'Enter' && activeTab === 'translate' && sourceText.trim()) {
+        e.preventDefault();
+        executeTranslation(sourceText, sourceLang, targetLang, true);
+      } else if (e.shiftKey && e.key.toLowerCase() === 'c' && activeTranslatedText) {
+        e.preventDefault();
+        copyToClipboard(activeTranslatedText, 'main-output');
+      } else if (e.shiftKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSwapLanguages();
+      } else if (!e.shiftKey && e.key.toLowerCase() === 'm' && activeTab === 'translate') {
+        e.preventDefault();
+        handleVoiceInput();
       }
-
-      if (speakTimerRef.current !== null) {
-        window.clearTimeout(speakTimerRef.current);
-        speakTimerRef.current = null;
-      }
-
-      synth.cancel();
-      synth.resume();
-
-      const matched = LANGUAGES.find((l) => l.code === langCode);
-      const targetBcp47 = matched ? matched.speechCode : langCode;
-      const baseLang = targetBcp47.split('-')[0].toLowerCase();
-
-      setSpeakingKey(activeKey);
-
-      // 45ms delay prevents Chrome's bug where cancel() + speak() in the same tick swallows the new utterance
-      speakTimerRef.current = window.setTimeout(() => {
-        speakTimerRef.current = null;
-        const voices = synth.getVoices();
-        const chosenVoice = pickVoiceForProfile(voices, targetBcp47, profile);
-
-        const utterance = new SpeechSynthesisUtterance(cleaned);
-        utterance.lang =
-          chosenVoice?.lang ||
-          (baseLang === 'en' && targetBcp47.toLowerCase() === 'en-us' && profile.accentHint
-            ? profile.accentHint
-            : targetBcp47);
-        if (chosenVoice) {
-          utterance.voice = chosenVoice;
-        }
-        utterance.rate = profile.rate;
-        utterance.pitch = profile.pitch;
-        utterance.volume = 1;
-
-        utterance.onstart = () => setSpeakingKey(activeKey);
-        utterance.onend = () => setSpeakingKey((cur) => (cur === activeKey ? null : cur));
-        utterance.onerror = () => setSpeakingKey((cur) => (cur === activeKey ? null : cur));
-
-        synth.resume();
-        synth.speak(utterance);
-      }, 45);
-    },
-    [speakingKey, activeVoiceProfile]
-  );
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeTab,
+    sourceText,
+    sourceLang,
+    targetLang,
+    activeTranslatedText,
+    executeTranslation,
+    copyToClipboard,
+    handleSwapLanguages,
+    handleVoiceInput,
+  ]);
 
   const navItems: Array<{ id: typeof activeTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'translate', label: 'Translate', icon: Languages },
+    { id: 'conversation', label: 'Face-to-Face', icon: MessagesSquare },
     { id: 'dictionary', label: 'Dictionary', icon: BookOpen },
     { id: 'vocabulary', label: 'Vocabulary', icon: Award },
     { id: 'grammar', label: 'Grammar', icon: Brain },
@@ -1546,46 +1690,39 @@ export default function App() {
   ];
 
   const surfaceCard =
-    theme === 'dark' ? 'card-3d-dark' : 'card-3d-light';
+    theme === 'dark' ? 'liquid-glass-dark' : 'liquid-glass-light';
   const subSurface =
-    theme === 'dark' ? 'bg-[#0D1527]/95 border-[#293652]' : 'bg-[#F7F9FE] border-[#E4E9F3]';
+    theme === 'dark' ? 'bg-[#0D1527]/85 border-[#293652]' : 'bg-[#F7F9FE]/90 border-[#E4E9F3]';
   const mutedText = theme === 'dark' ? 'text-[#A8B3CC]' : 'text-[#69748C]';
   const quietText = theme === 'dark' ? 'text-[#77849F]' : 'text-[#69748C]';
 
-  const copyToClipboard = (text: string, key: string) => {
-    if (!text) return;
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
-  };
-
   return (
     <div
-      className={`min-h-screen transition-colors duration-300 font-sans ${
+      className={`min-h-screen transition-colors duration-300 font-sans aurora-ambient-bg ${
         theme === 'dark' ? 'bg-[#080D1B] text-[#F4F6FF]' : 'bg-[#F5F7FC] text-[#18213A]'
       }`}
     >
-      {/* ================= REFINED PREMIUM NAVBAR ================= */}
+      {/* ================= REFINED PREMIUM 2050 NAVBAR ================= */}
       <header
-        className={`sticky top-0 z-50 border-b backdrop-blur-xl transition-colors ${
-          theme === 'dark' ? 'bg-[#080D1B]/90 border-[#293652]' : 'bg-white/92 border-[#E4E9F3]'
+        className={`sticky top-0 z-50 border-b backdrop-blur-2xl transition-colors ${
+          theme === 'dark' ? 'bg-[#080D1B]/82 border-[#293652]/80' : 'bg-white/85 border-[#E4E9F3]'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           {/* Zone 1: Custom Brand Emblem & Wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('translate')}
-            className="flex items-center gap-3 shrink-0 group"
+            className="flex items-center gap-2.5 shrink-0 group"
           >
-            <BrandEmblem brand={brand} size={36} />
+            <BrandEmblem brand={brand} size={34} />
             <span className="text-lg font-extrabold tracking-tight bg-gradient-to-r from-[#3478FF] via-[#8855FF] to-[#43D5ED] bg-clip-text text-transparent whitespace-nowrap">
               {brand.name || 'Aurora3D'}
             </span>
           </button>
 
           {/* Zone 2: Clean Desktop Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-1 text-sm font-semibold">
+          <nav className="hidden xl:flex items-center gap-1 text-xs font-semibold">
             {navItems.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -1594,7 +1731,7 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all whitespace-nowrap shrink-0 ${
+                  className={`relative flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all whitespace-nowrap shrink-0 ${
                     isActive
                       ? theme === 'dark'
                         ? 'text-[#43D5ED] bg-[#18243D] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
@@ -1604,20 +1741,83 @@ export default function App() {
                         : 'text-[#69748C] hover:text-[#18213A] hover:bg-[#EDF2FC]/60'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-3.5 h-3.5" />
                   <span>{tab.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Cloud Sync Auth + Theme Toggle + Admin */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Performance/Accessibility Controls + Cloud Sync + Theme + Admin */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Compact Accessibility & Performance Strip */}
+            <div
+              className={`hidden md:flex items-center gap-0.5 p-1 rounded-xl border ${
+                theme === 'dark' ? 'bg-[#10192E]/85 border-[#293652]' : 'bg-[#EDF2FC]/90 border-[#E4E9F3]'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setZeroLagMode((v) => !v)}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all ${
+                  zeroLagMode
+                    ? 'bg-emerald-500/20 text-emerald-400'
+                    : theme === 'dark'
+                      ? 'text-[#A8B3CC] hover:text-white'
+                      : 'text-[#69748C] hover:text-[#18213A]'
+                }`}
+                title="Zero-Lag Mode: disables blur & heavy 3D for instant performance on any device"
+              >
+                <Zap className="w-3 h-3" />
+                <span className="hidden 2xl:inline">Zero-Lag</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHighContrastMode((v) => !v)}
+                className={`p-1.5 rounded-lg transition-all ${
+                  highContrastMode
+                    ? 'bg-amber-500/20 text-amber-400'
+                    : theme === 'dark'
+                      ? 'text-[#A8B3CC] hover:text-white'
+                      : 'text-[#69748C] hover:text-[#18213A]'
+                }`}
+                title="Toggle High-Contrast Accessibility Mode"
+                aria-label="Toggle High-Contrast Mode"
+              >
+                <Contrast className="w-3.5 h-3.5" />
+              </button>
+              <div className="flex items-center border-l border-[#293652]/30 pl-1 ml-0.5">
+                <button
+                  type="button"
+                  onClick={() => setFontScale((s) => Math.max(0.85, Number((s - 0.08).toFixed(2))))}
+                  className={`px-1.5 py-0.5 text-[11px] font-bold rounded ${
+                    theme === 'dark' ? 'text-[#A8B3CC] hover:text-white' : 'text-[#69748C] hover:text-[#18213A]'
+                  }`}
+                  title="Decrease font size"
+                >
+                  A-
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFontScale((s) => Math.min(1.25, Number((s + 0.08).toFixed(2))))}
+                  className={`px-1.5 py-0.5 text-[11px] font-bold rounded ${
+                    theme === 'dark' ? 'text-[#A8B3CC] hover:text-white' : 'text-[#69748C] hover:text-[#18213A]'
+                  }`}
+                  title="Increase font size"
+                >
+                  A+
+                </button>
+              </div>
+            </div>
+
+            {/* Progressive Web App In-App Install Button (auto-hides in standalone mode) */}
+            <PWAInstallButton theme={theme} />
+
             {authReady && (
               user ? (
                 <div className="flex items-center gap-1.5">
                   <div
-                    className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                    className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${
                       theme === 'dark'
                         ? 'bg-[#18243D] border-[#293652] text-[#F4F6FF]'
                         : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#18213A]'
@@ -1636,7 +1836,7 @@ export default function App() {
                         {(user.displayName || user.email || 'U')[0].toUpperCase()}
                       </span>
                     )}
-                    <span className="hidden sm:inline max-w-[90px] truncate">
+                    <span className="hidden sm:inline max-w-[78px] truncate">
                       {user.displayName?.split(' ')[0] || 'Synced'}
                     </span>
                     {cloudSyncing ? (
@@ -1663,7 +1863,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleGoogleSignIn}
-                  className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
                     theme === 'dark'
                       ? 'bg-[#18243D] border-[#293652] text-[#43D5ED] hover:border-[#43D5ED]'
                       : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#4169F5] hover:border-[#4169F5]'
@@ -1671,8 +1871,7 @@ export default function App() {
                   title="Sign in with Google to sync your saved phrases & flashcards across devices"
                 >
                   <Cloud className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Cloud Sync</span>
-                  <span className="sm:hidden">Sync</span>
+                  <span className="hidden sm:inline">Sync</span>
                 </button>
               )
             )}
@@ -1680,7 +1879,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className={`p-2.5 rounded-xl border transition-colors ${
+              className={`p-2 rounded-xl border transition-colors ${
                 theme === 'dark'
                   ? 'bg-[#18243D] border-[#293652] text-[#43D5ED] hover:bg-[#202D49]'
                   : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#4169F5] hover:bg-[#E2E8F8]'
@@ -1694,7 +1893,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAdminOpen(true)}
-              className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+              className={`p-2 sm:px-2.5 sm:py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                 theme === 'dark'
                   ? 'bg-[#18243D] border-[#293652] text-[#F4F6FF] hover:border-[#3478FF]'
                   : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#18213A] hover:border-[#4169F5]'
@@ -1707,9 +1906,9 @@ export default function App() {
           </div>
         </div>
 
-        {/* Scrollbar-free Mobile Swipeable Navigation */}
+        {/* Scrollbar-free Tablet/Mobile Swipeable Navigation */}
         <div
-          className={`lg:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar px-4 py-2 border-t touch-pan-x ${
+          className={`xl:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar px-4 py-2 border-t touch-pan-x ${
             theme === 'dark' ? 'border-[#293652]/70 bg-[#0B1222]' : 'border-[#E4E9F3] bg-[#F8FAFF]'
           }`}
         >
@@ -1744,7 +1943,7 @@ export default function App() {
         theme={theme}
       />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-7">
         {authMessage && (
           <div className="mb-4 px-4 py-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 text-amber-400 text-xs font-semibold flex items-center justify-between gap-2">
             <span>{authMessage}</span>
@@ -1754,67 +1953,117 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= 1. TRANSLATE WORKSPACE ================= */}
+        {/* ================= 1. TRANSLATE WORKSPACE (2050 SPATIAL LIQUID GLASS) ================= */}
         {activeTab === 'translate' && (
-          <div className="space-y-6">
-            {/* Primary 3D Dual Translator Card */}
-            <div className={`rounded-3xl border transition-all ${surfaceCard}`}>
-              {/* Top Language & Voice Bar */}
-              <div
-                className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b ${
-                  theme === 'dark' ? 'border-[#293652]' : 'border-[#E4E9F3]'
-                }`}
-              >
-                <div className="flex items-center gap-2 sm:gap-3">
-                  <select
-                    aria-label="Source language"
-                    value={sourceLang}
-                    onChange={(e) => setSourceLang(e.target.value)}
-                    className={`px-3.5 py-2 rounded-xl text-sm font-semibold border outline-none ${
-                      theme === 'dark'
-                        ? 'bg-[#18243D] border-[#293652] text-[#F4F6FF]'
-                        : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#18213A]'
+          <div className="space-y-5">
+            {/* Context-Scene Quick Chips Bar */}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              <span className={`text-[11px] font-bold uppercase tracking-wider shrink-0 ${quietText}`}>
+                Scene:
+              </span>
+              {CONTEXT_SCENES.map((scene) => {
+                const active = contextScene === scene;
+                return (
+                  <button
+                    key={scene}
+                    type="button"
+                    onClick={() => setContextScene(scene)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-gradient-to-r from-[#3478FF] to-[#8855FF] border-transparent text-white shadow-md'
+                        : theme === 'dark'
+                          ? 'bg-[#10192E]/75 border-[#293652] text-[#A8B3CC] hover:text-white hover:border-[#3478FF]/60'
+                          : 'bg-white/80 border-[#E4E9F3] text-[#4E5A75] hover:text-[#18213A] hover:border-[#4169F5]/60'
                     }`}
                   >
-                    {LANGUAGES.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </select>
+                    {scene}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Primary 2050 Spatial 3D Liquid Glass Dual Translator Card */}
+            <div className={`rounded-3xl border transition-all ${surfaceCard}`}>
+              {/* Top 110+ Language Bar + Central 3D Neural Prism + 5-Voice Switcher */}
+              <div
+                className={`flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b ${
+                  theme === 'dark' ? 'border-[#293652]/80' : 'border-[#E4E9F3]'
+                }`}
+              >
+                {/* 110+ Searchable Language Selector Controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLangPickerMode('source')}
+                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border flex items-center gap-2 transition-all hover:border-[#3478FF] ${
+                      theme === 'dark'
+                        ? 'bg-[#18243D]/90 border-[#293652] text-[#F4F6FF]'
+                        : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#18213A]'
+                    }`}
+                    title="Choose from 110+ world languages or Auto-Detect"
+                  >
+                    <span>{sourceLangMeta.countryFlag}</span>
+                    <span className="max-w-[140px] sm:max-w-[175px] truncate">{sourceLangMeta.name}</span>
+                    <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />
+                  </button>
 
                   <button
                     type="button"
                     onClick={handleSwapLanguages}
                     className={`p-2 rounded-xl border transition-colors ${
                       theme === 'dark'
-                        ? 'bg-[#18243D] border-[#293652] text-[#43D5ED] hover:bg-[#202D49]'
+                        ? 'bg-[#18243D]/90 border-[#293652] text-[#43D5ED] hover:bg-[#202D49]'
                         : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#4169F5] hover:bg-[#E2E8F8]'
                     }`}
-                    title="Swap languages"
+                    title="Swap languages (Ctrl/Cmd+Shift+S)"
                   >
                     <ArrowRightLeft className="w-4 h-4" />
                   </button>
 
-                  <select
-                    aria-label="Target language"
-                    value={targetLang}
-                    onChange={(e) => setTargetLang(e.target.value)}
-                    className={`px-3.5 py-2 rounded-xl text-sm font-semibold border outline-none ${
+                  <button
+                    type="button"
+                    onClick={() => setLangPickerMode('target')}
+                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border flex items-center gap-2 transition-all hover:border-[#3478FF] ${
                       theme === 'dark'
-                        ? 'bg-[#18243D] border-[#293652] text-[#F4F6FF]'
+                        ? 'bg-[#18243D]/90 border-[#293652] text-[#F4F6FF]'
                         : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#18213A]'
                     }`}
+                    title="Choose target language from 110+ world languages"
                   >
-                    {LANGUAGES.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </select>
+                    <span>{targetLangMeta.countryFlag}</span>
+                    <span className="max-w-[145px] sm:max-w-[185px] truncate">
+                      {targetLangMeta.name}
+                      {targetLangMeta.nativeName && targetLangMeta.nativeName !== targetLangMeta.name
+                        ? ` (${targetLangMeta.nativeName})`
+                        : ''}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />
+                  </button>
                 </div>
 
-                {/* Voice Switcher (3 Girl/Female + 2 Boy/Male — Initially Female Aria) */}
+                {/* Central 60fps 3D Neural Prism Core */}
+                <div className="hidden md:flex items-center justify-center">
+                  <NeuralPrism3D
+                    state={isListening ? 'listening' : quickLoading || visionLoading ? 'translating' : 'idle'}
+                    emotionHex={translationResult?.emotionHex || '#38BDF8'}
+                    theme={theme}
+                    zeroLagMode={zeroLagMode}
+                    label={
+                      isListening
+                        ? 'Listening'
+                        : visionLoading
+                          ? 'Scanning'
+                          : quickLoading
+                            ? 'Neural Sync'
+                            : 'Prism Ready'
+                    }
+                    onClick={() => {
+                      if (sourceText.trim()) executeTranslation(sourceText, sourceLang, targetLang, true);
+                    }}
+                  />
+                </div>
+
+                {/* Voice Switcher (3 Girl/Female + 2 Boy/Male — Initially Female Clara) */}
                 <div className="flex items-center gap-2">
                   <div className="relative flex items-center">
                     <Volume2 className="w-3.5 h-3.5 absolute left-3 pointer-events-none text-[#3478FF] dark:text-[#43D5ED]" />
@@ -1826,25 +2075,31 @@ export default function App() {
                         setSelectedVoiceId(nextId);
                         const nextProfile = VOICE_PROFILES.find((v) => v.id === nextId);
                         if (nextProfile) {
-                          const sampleText = sourceText.trim() || nextProfile.previewSample;
-                          speakText(sampleText, sourceText.trim() ? sourceLang : 'en-US', 'voice-preview', nextProfile);
+                          const sampleText =
+                            sourceText.trim() || VOICE_PREVIEW_SAMPLES[nextProfile.id] || 'Hello from Aurora3D.';
+                          speakText(
+                            sampleText,
+                            sourceText.trim() ? effectiveSourceLang : nextProfile.lang,
+                            'voice-preview',
+                            { profileOverride: nextProfile }
+                          );
                         }
                       }}
-                      className={`pl-8 pr-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border outline-none transition-colors ${
+                      className={`pl-8 pr-3 py-2 rounded-xl text-xs font-semibold border outline-none transition-colors ${
                         theme === 'dark'
-                          ? 'bg-[#18243D] border-[#293652] text-[#F4F6FF] hover:border-[#3478FF]'
+                          ? 'bg-[#18243D]/90 border-[#293652] text-[#F4F6FF] hover:border-[#3478FF]'
                           : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#18213A] hover:border-[#4169F5]'
                       }`}
                     >
                       <optgroup label="Girl / Female Voices (3)">
-                        {VOICE_PROFILES.filter((v) => v.gender === 'female').map((v) => (
+                        {VOICE_PROFILES.filter((v) => v.gender === 'girl').map((v) => (
                           <option key={v.id} value={v.id}>
                             {v.label}
                           </option>
                         ))}
                       </optgroup>
                       <optgroup label="Boy / Male Voices (2)">
-                        {VOICE_PROFILES.filter((v) => v.gender === 'male').map((v) => (
+                        {VOICE_PROFILES.filter((v) => v.gender === 'boy').map((v) => (
                           <option key={v.id} value={v.id}>
                             {v.label}
                           </option>
@@ -1856,28 +2111,29 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      const sampleText = sourceText.trim() || activeVoiceProfile.previewSample;
-                      speakText(sampleText, sourceText.trim() ? sourceLang : 'en-US', 'voice-preview');
+                      const sampleText =
+                        sourceText.trim() ||
+                        VOICE_PREVIEW_SAMPLES[activeVoiceProfile.id] ||
+                        'Hello from Aurora3D.';
+                      speakText(
+                        sampleText,
+                        sourceText.trim() ? effectiveSourceLang : activeVoiceProfile.lang,
+                        'voice-preview'
+                      );
                     }}
                     className={`px-2.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
                       speakingKey === 'voice-preview'
                         ? 'bg-[#3478FF]/20 border-[#3478FF] text-[#3478FF] dark:text-[#43D5ED]'
                         : theme === 'dark'
-                          ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-white hover:border-[#3478FF]'
+                          ? 'bg-[#18243D]/90 border-[#293652] text-[#A8B3CC] hover:text-white hover:border-[#3478FF]'
                           : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#69748C] hover:text-[#18213A] hover:border-[#4169F5]'
                     }`}
-                    title={`Test ${activeVoiceProfile.name}'s voice`}
+                    title={`Test ${activeVoiceProfile.label}`}
                   >
-                    {speakingKey === 'voice-preview' ? (
-                      <span className="inline-flex items-center gap-0.5 h-3.5" aria-hidden="true">
-                        {[0, 1, 2, 3].map((b) => (
-                          <span
-                            key={b}
-                            className="w-0.5 h-3 rounded-full bg-[#3478FF] dark:bg-[#43D5ED] animate-voice-bar"
-                            style={{ animationDelay: `${b * 0.12}s` }}
-                          />
-                        ))}
-                      </span>
+                    {loadingAudioKey === 'voice-preview' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : speakingKey === 'voice-preview' ? (
+                      <EqualizerBars />
                     ) : (
                       <Volume2 className="w-3.5 h-3.5" />
                     )}
@@ -1888,10 +2144,99 @@ export default function App() {
 
               {/* Dual Panels */}
               <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#293652]/30">
-                {/* Source Input Panel + Smart DB Phrase Memory + Grammarly Red Checker */}
-                <div className="p-5 flex flex-col justify-between min-h-[255px] relative">
+                {/* Source Input Panel + Auto-Detect + Drop-to-Prism Image OCR + Smart DB Memory + Grammarly Red Checker */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragOverPrism(true);
+                  }}
+                  onDragLeave={() => setIsDragOverPrism(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDragOverPrism(false);
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) void handleVisionImageFile(file);
+                  }}
+                  className={`p-5 flex flex-col justify-between min-h-[285px] relative transition-all ${
+                    isDragOverPrism
+                      ? 'ring-2 ring-inset ring-[#43D5ED] bg-[#3478FF]/10'
+                      : ''
+                  }`}
+                >
+                  {/* Hidden file pickers for Image OCR and Audio Clip STT */}
+                  <input
+                    ref={visionFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleVisionImageFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <input
+                    ref={audioFileInputRef}
+                    type="file"
+                    accept="audio/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void transcribeAudioBlobToSource(f);
+                      e.target.value = '';
+                    }}
+                  />
+
+                  {/* Drop-to-Prism Drag Overlay */}
+                  {isDragOverPrism && (
+                    <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-[#43D5ED] bg-[#080D1B]/85 backdrop-blur-md flex flex-col items-center justify-center gap-2 text-center pointer-events-none">
+                      <Camera className="w-8 h-8 text-[#43D5ED]" />
+                      <p className="text-sm font-bold text-white">Drop Image to Prism OCR</p>
+                      <p className="text-xs text-[#A8B3CC]">Menus, signs, notes, or documents — extracted &amp; translated instantly</p>
+                    </div>
+                  )}
+
+                  {/* Source Header Strip: Live Glowing Auto-Detect Badge + Vision OCR Summary */}
+                  {(translationResult?.detectedSourceLangName || translationResult?.isBanglish || visionLoading || visionSummaryBn) && (
+                    <div className="flex flex-wrap items-center gap-2 mb-2.5">
+                      {(translationResult?.isBanglish || translationResult?.detectedSourceLangName) && (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                            translationResult?.isBanglish
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                              : 'bg-[#3478FF]/15 border-[#3478FF]/40 text-[#3478FF] dark:text-[#43D5ED]'
+                          }`}
+                        >
+                          <Globe2 className="w-3 h-3" />
+                          <span>
+                            Detected:{' '}
+                            {translationResult?.isBanglish
+                              ? 'Banglish (Romanized বাংলা)'
+                              : translationResult?.detectedSourceLangName}
+                          </span>
+                        </span>
+                      )}
+                      {visionLoading && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-purple-500/15 border border-purple-500/40 text-purple-300">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Extracting text from image...</span>
+                        </span>
+                      )}
+                      {visionSummaryBn && !visionLoading && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold font-[var(--font-bn)] bg-cyan-500/10 border border-cyan-500/35 text-cyan-400">
+                          <Camera className="w-3 h-3 shrink-0" />
+                          <span className="truncate max-w-[260px]">{visionSummaryBn}</span>
+                          <button type="button" onClick={() => setVisionSummaryBn(null)} className="opacity-70 hover:opacity-100">
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   <div className="relative flex-1">
                     <textarea
+                      dir={isRtlLanguage(effectiveSourceLang) ? 'rtl' : 'ltr'}
                       value={sourceText}
                       onFocus={() => setShowTranslateSuggestions(true)}
                       onBlur={() => setTimeout(() => setShowTranslateSuggestions(false), 170)}
@@ -1930,8 +2275,8 @@ export default function App() {
                           executeTranslation(sourceText, sourceLang, targetLang, true);
                         }
                       }}
-                      placeholder="Type English, বাংলা, or Banglish (e.g. ami ekjon student, I am a student)..."
-                      className={`w-full h-32 pr-8 bg-transparent resize-none outline-none text-lg sm:text-xl font-medium leading-relaxed ${
+                      placeholder="Type in any of 110+ languages, বাংলা, or Banglish — or drag & drop an image here..."
+                      className={`w-full h-24 pr-8 bg-transparent resize-none outline-none text-lg sm:text-xl font-medium leading-relaxed ${
                         theme === 'dark'
                           ? 'text-[#F4F6FF] placeholder-[#77849F]'
                           : 'text-[#18213A] placeholder-[#69748C]'
@@ -1945,6 +2290,7 @@ export default function App() {
                           setTranslationResult(null);
                           setTranslationError(null);
                           setWritingAssist(null);
+                          setVisionSummaryBn(null);
                           setShowTranslateSuggestions(false);
                         }}
                         className={`absolute top-1 right-0 p-1.5 rounded-lg transition-colors ${
@@ -1959,7 +2305,7 @@ export default function App() {
                     {/* SMART DATABASE MEMORY + INSTANT AUTOCOMPLETE DROPDOWN */}
                     {showTranslateSuggestions && unifiedTranslateSuggestions.length > 0 && (
                       <div
-                        className={`absolute left-0 right-0 top-[8.2rem] z-30 rounded-2xl border shadow-2xl overflow-hidden ${
+                        className={`absolute left-0 right-0 top-[6.5rem] z-30 rounded-2xl border shadow-2xl overflow-hidden ${
                           theme === 'dark' ? 'bg-[#0C1324] border-[#293652]' : 'bg-white border-[#E4E9F3]'
                         }`}
                       >
@@ -2015,6 +2361,34 @@ export default function App() {
                             </button>
                           ))}
                         </div>
+                      </div>
+                    )}
+
+                    {/* 4-Pill Tone / Vibe Switcher inside Source Panel (0ms Instant Client Morph) */}
+                    {!translationResult?.isBanglish && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2.5 pb-1">
+                        <span className={`text-[11px] font-bold uppercase tracking-wider mr-1 ${quietText}`}>
+                          Tone:
+                        </span>
+                        {TONE_OPTIONS.map((t) => {
+                          const isSelected = activeTone === t.key;
+                          return (
+                            <button
+                              key={t.key}
+                              type="button"
+                              onClick={() => setActiveTone(t.key)}
+                              className={`px-3 py-1 rounded-xl text-xs font-bold border transition-all ${
+                                isSelected
+                                  ? 'bg-[#3478FF] border-[#3478FF] text-white shadow-sm'
+                                  : theme === 'dark'
+                                    ? 'bg-[#18243D]/70 border-[#293652] text-[#A8B3CC] hover:text-white hover:border-[#3478FF]/60'
+                                    : 'bg-[#F0F4FC] border-[#E4E9F3] text-[#4E5A75] hover:text-[#18213A] hover:border-[#3478FF]/50'
+                              }`}
+                            >
+                              {t.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
 
@@ -2090,7 +2464,7 @@ export default function App() {
                     />
 
                     {/* LIVE ANIMATED VOICE INPUT VISUALIZER */}
-                    {isListening && (
+                    {(isListening || sttUploading) && (
                       <div
                         className={`mt-3 p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3 animate-fade-soft ${
                           theme === 'dark'
@@ -2106,27 +2480,18 @@ export default function App() {
                               style={{ animationDelay: '0.45s' }}
                             />
                             <div className="relative w-9 h-9 rounded-full bg-gradient-to-br from-rose-500 to-[#8855FF] text-white flex items-center justify-center shadow-md">
-                              <Mic className="w-4 h-4" />
+                              {sttUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mic className="w-4 h-4" />}
                             </div>
                           </div>
 
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-extrabold text-rose-500 dark:text-rose-400 tracking-wide">
-                                Listening... Speak now
+                                {sttUploading
+                                  ? 'Transcribing speech via Neural STT...'
+                                  : `Listening (${resolvedMicLang})... Speak now`}
                               </span>
-                              <div className="flex items-center gap-0.5 h-4" aria-hidden="true">
-                                {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((bar) => (
-                                  <span
-                                    key={bar}
-                                    className="w-0.5 rounded-full bg-gradient-to-t from-[#3478FF] via-[#8855FF] to-[#43D5ED] animate-voice-bar"
-                                    style={{
-                                      height: `${bar % 2 === 0 ? 14 : 10}px`,
-                                      animationDelay: `${bar * 0.08}s`,
-                                    }}
-                                  />
-                                ))}
-                              </div>
+                              <EqualizerBars className="text-[#43D5ED]" />
                             </div>
                             <p className={`text-xs truncate mt-0.5 ${mutedText}`}>
                               {liveTranscript ? `“${liveTranscript}”` : 'Capturing your voice in real time...'}
@@ -2134,13 +2499,15 @@ export default function App() {
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={stopVoiceInput}
-                          className="px-3 py-1.5 rounded-xl bg-rose-500 text-white text-xs font-bold hover:bg-rose-600 transition-colors shrink-0"
-                        >
-                          Stop
-                        </button>
+                        {isListening && (
+                          <button
+                            type="button"
+                            onClick={stopVoiceInput}
+                            className="px-3 py-1.5 rounded-xl bg-rose-500 text-white text-xs font-bold hover:bg-rose-600 transition-colors shrink-0"
+                          >
+                            Stop
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -2158,9 +2525,9 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Input Bottom Toolbar */}
-                  <div className="flex items-center justify-between gap-3 pt-3 mt-3 border-t border-[#293652]/20">
-                    <div className="flex items-center gap-2">
+                  {/* Input Bottom Toolbar: Mic + Mic Language Pill + Audio Upload + Image OCR + Listen + Copy Source + Translate */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 mt-3 border-t border-[#293652]/20">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={handleVoiceInput}
@@ -2171,15 +2538,68 @@ export default function App() {
                               ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-white hover:border-[#3478FF]'
                               : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#69748C] hover:text-[#18213A] hover:border-[#4169F5]'
                         }`}
-                        title={isListening ? 'Stop voice input' : 'Voice input'}
+                        title={isListening ? 'Stop voice input' : 'Voice input (Ctrl/Cmd+M)'}
                       >
                         {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                        {isListening && <span className="hidden sm:inline">Listening</span>}
+                        {isListening && <span className="hidden sm:inline">Stop</span>}
+                      </button>
+
+                      {/* 1-Click Mic Language Pill (Mic: বাংলা / Mic: EN / Mic: Auto) */}
+                      <button
+                        type="button"
+                        onClick={cycleMicLangMode}
+                        className={`px-2 py-2 rounded-xl border text-[11px] font-bold transition-all whitespace-nowrap ${
+                          micLangMode === 'bn-BD'
+                            ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-400'
+                            : micLangMode === 'en-US'
+                              ? 'bg-[#3478FF]/15 border-[#3478FF]/45 text-[#3478FF] dark:text-[#43D5ED]'
+                              : theme === 'dark'
+                                ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-white'
+                                : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#4E5A75] hover:text-[#18213A]'
+                        }`}
+                        title="Click to switch microphone speech language (Auto → বাংলা → English)"
+                      >
+                        {micLangMode === 'bn-BD'
+                          ? 'Mic: বাংলা'
+                          : micLangMode === 'en-US'
+                            ? 'Mic: EN'
+                            : `Mic: ${sourceLang === 'bn' ? 'বাংলা' : 'Auto'}`}
+                      </button>
+
+                      {/* Audio Clip Upload Fallback -> Backend Gemini STT (/api/stt) */}
+                      <button
+                        type="button"
+                        onClick={() => audioFileInputRef.current?.click()}
+                        disabled={sttUploading}
+                        className={`p-2 rounded-xl border transition-all disabled:opacity-40 ${
+                          theme === 'dark'
+                            ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-[#43D5ED] hover:border-[#3478FF]'
+                            : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#69748C] hover:text-[#4169F5]'
+                        }`}
+                        title="Upload audio clip for instant Neural Speech-to-Text"
+                      >
+                        {sttUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                      </button>
+
+                      {/* Drop-to-Prism Image / Camera OCR Trigger */}
+                      <button
+                        type="button"
+                        onClick={() => visionFileInputRef.current?.click()}
+                        disabled={visionLoading}
+                        className={`px-2.5 py-2 rounded-xl border transition-all disabled:opacity-40 flex items-center gap-1 text-xs font-semibold ${
+                          theme === 'dark'
+                            ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-[#43D5ED] hover:border-[#3478FF]'
+                            : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#69748C] hover:text-[#4169F5]'
+                        }`}
+                        title="Upload Image / Camera photo to extract and translate text"
+                      >
+                        {visionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+                        <span className="hidden xl:inline">Image</span>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => speakText(sourceText, sourceLang, 'source-input')}
+                        onClick={() => speakText(sourceText, effectiveSourceLang, 'source-input')}
                         disabled={!sourceText.trim()}
                         className={`px-2.5 py-2 rounded-xl border transition-all disabled:opacity-40 flex items-center gap-1.5 text-xs font-semibold ${
                           speakingKey === 'source-input'
@@ -2188,28 +2608,48 @@ export default function App() {
                               ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-white hover:border-[#3478FF]'
                               : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#69748C] hover:text-[#18213A] hover:border-[#4169F5]'
                         }`}
-                        title="Listen to input"
+                        title="Listen to source text"
                       >
-                        {speakingKey === 'source-input' ? (
-                          <span className="inline-flex items-center gap-0.5 h-4" aria-hidden="true">
-                            {[0, 1, 2, 3].map((b) => (
-                              <span
-                                key={b}
-                                className="w-0.5 h-3.5 rounded-full bg-[#3478FF] dark:bg-[#43D5ED] animate-voice-bar"
-                                style={{ animationDelay: `${b * 0.12}s` }}
-                              />
-                            ))}
-                          </span>
+                        {loadingAudioKey === 'source-input' ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : speakingKey === 'source-input' ? (
+                          <EqualizerBars />
                         ) : (
                           <Volume2 className="w-4 h-4" />
                         )}
                         <span className="hidden sm:inline">
-                          {speakingKey === 'source-input' ? 'Playing...' : 'Listen'}
+                          {speakingKey === 'source-input' ? 'Playing' : 'Listen'}
                         </span>
                       </button>
 
-                      <span className={`text-xs tabular-nums ${quietText}`}>
-                        {sourceText.length} / 5000
+                      {/* Dedicated Source Panel Copy Button */}
+                      <button
+                        type="button"
+                        disabled={!sourceText.trim()}
+                        onClick={() => copyToClipboard(sourceText, 'source-copy')}
+                        className={`px-2.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-40 ${
+                          copiedKey === 'source-copy'
+                            ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-400'
+                            : theme === 'dark'
+                              ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-white hover:border-[#3478FF]'
+                              : 'bg-[#EDF2FC] border-[#E4E9F3] text-[#69748C] hover:text-[#18213A]'
+                        }`}
+                        title={`Copy ${sourceLang === 'auto' ? 'Source' : sourceLangMeta.name}`}
+                      >
+                        {copiedKey === 'source-copy' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span className="hidden sm:inline">
+                          {copiedKey === 'source-copy'
+                            ? 'Copied'
+                            : `Copy ${sourceLang === 'auto' ? 'Source' : sourceLangMeta.name}`}
+                        </span>
+                      </button>
+
+                      <span className={`text-[11px] tabular-nums hidden sm:inline ${quietText}`}>
+                        {sourceText.length}/5000
                       </span>
                     </div>
 
@@ -2220,7 +2660,8 @@ export default function App() {
                         executeTranslation(sourceText, sourceLang, targetLang, true);
                       }}
                       disabled={quickLoading || !sourceText.trim()}
-                      className="px-5 py-2.5 bg-gradient-to-r from-[#3478FF] to-[#8855FF] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-md hover:opacity-95 disabled:opacity-50 transition-all flex items-center gap-2 whitespace-nowrap shrink-0"
+                      className="px-4 py-2 bg-gradient-to-r from-[#3478FF] to-[#8855FF] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-md hover:opacity-95 disabled:opacity-50 transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      title="Translate (Ctrl/Cmd+Enter)"
                     >
                       {quickLoading ? (
                         <RefreshCw className="w-4 h-4 animate-spin" />
@@ -2232,21 +2673,21 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Target Output Panel + Banglish Dual Conversion (Exact বাংলা + Exact English) */}
+                {/* Target Output Panel + 3D Back-Translation X-Ray Flip + Tone Switcher + Cultural Radar + Syllable Stress */}
                 <div
-                  className={`p-5 flex flex-col justify-between min-h-[255px] rounded-b-3xl lg:rounded-bl-none lg:rounded-r-3xl ${
-                    theme === 'dark' ? 'bg-[#0C1324]/75' : 'bg-[#F8FAFF]'
+                  className={`p-5 flex flex-col justify-between min-h-[285px] rounded-b-3xl lg:rounded-bl-none lg:rounded-r-3xl ${
+                    theme === 'dark' ? 'bg-[#0C1324]/70' : 'bg-[#F8FAFF]/85'
                   }`}
                 >
                   <div className="flex-1 space-y-3">
                     {quickLoading ? (
-                      <div className="h-36 flex flex-col justify-center gap-3">
+                      <div className="h-40 flex flex-col justify-center gap-3">
                         <div className="flex items-center gap-2 text-sm font-medium text-[#3478FF] dark:text-[#43D5ED]">
                           <RefreshCw className="w-4 h-4 animate-spin" />
                           <span>
                             {looksLikeBanglish(sourceText)
                               ? 'Banglish detected · Converting to exact বাংলা & English...'
-                              : 'Translating...'}
+                              : `Neural Prism translating (${contextScene})...`}
                           </span>
                         </div>
                         <div className="space-y-2 max-w-sm opacity-40">
@@ -2260,263 +2701,458 @@ export default function App() {
                         <span>{translationError}</span>
                       </div>
                     ) : translationResult ? (
-                      <div className="space-y-4 animate-fade-soft">
-                        {/* BANGLISH AUTO-DETECTED DUAL CONVERSION CARD (EXACT বাংলা + EXACT ENGLISH) */}
-                        {(translationResult.isBanglish || writingAssist?.isBanglish) &&
-                        (translationResult.exactBengali ||
-                          translationResult.exactEnglish ||
-                          writingAssist?.banglishToBengali ||
-                          writingAssist?.banglishToEnglish) ? (
-                          <div className="space-y-3">
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                              <Sparkles className="w-3.5 h-3.5" />
-                              <span>Banglish Auto-Converted</span>
-                            </div>
-
-                            <div className="grid grid-cols-1 gap-3">
-                              {/* Exact Bengali Box */}
-                              <Card3D
-                                intensity={4}
-                                className={`p-3.5 rounded-2xl border ${
-                                  theme === 'dark'
-                                    ? 'bg-[#10182B] border-emerald-500/35'
-                                    : 'bg-white border-emerald-200'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-2 mb-1">
-                                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-                                    Exact বাংলা
-                                  </span>
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        speakText(
-                                          translationResult.exactBengali ||
-                                            writingAssist?.banglishToBengali ||
-                                            translationResult.translatedText,
-                                          'bn-BD',
-                                          'banglish-bn'
-                                        )
-                                      }
-                                      className={`p-1.5 rounded-lg border ${subSurface} hover:text-emerald-400`}
-                                      title="Listen to Bengali"
-                                    >
-                                      <Volume2 className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        copyToClipboard(
-                                          translationResult.exactBengali ||
-                                            writingAssist?.banglishToBengali ||
-                                            translationResult.translatedText,
-                                          'banglish-bn'
-                                        )
-                                      }
-                                      className={`p-1.5 rounded-lg border ${subSurface} hover:text-emerald-400`}
-                                      title="Copy Bengali"
-                                    >
-                                      {copiedKey === 'banglish-bn' ? (
-                                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                      ) : (
-                                        <Copy className="w-3.5 h-3.5" />
-                                      )}
-                                    </button>
-                                  </div>
+                      <div className="flip-scene w-full">
+                        <div
+                          className={`transition-transform duration-500 [transform-style:preserve-3d] relative ${
+                            xrayFlipped ? '[transform:rotateY(180deg)]' : ''
+                          }`}
+                        >
+                          {/* FRONT FACE: TRANSLATION + TONE SWITCHER + SYLLABLES + CULTURAL RADAR */}
+                          <div className={`space-y-3.5 [backface-visibility:hidden] ${xrayFlipped ? 'hidden' : 'block'}`}>
+                            {/* BANGLISH AUTO-DETECTED DUAL CONVERSION CARD (EXACT বাংলা + EXACT ENGLISH) */}
+                            {(translationResult.isBanglish || writingAssist?.isBanglish) &&
+                            (translationResult.exactBengali ||
+                              translationResult.exactEnglish ||
+                              writingAssist?.banglishToBengali ||
+                              writingAssist?.banglishToEnglish) ? (
+                              <div className="space-y-3">
+                                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  <span>Banglish Auto-Converted</span>
                                 </div>
-                                <p className="text-xl sm:text-2xl font-extrabold font-[var(--font-bn)] leading-snug">
-                                  {translationResult.exactBengali ||
-                                    writingAssist?.banglishToBengali ||
-                                    translationResult.translatedText}
-                                </p>
-                              </Card3D>
 
-                              {/* Exact English Box */}
-                              <Card3D
-                                intensity={4}
-                                className={`p-3.5 rounded-2xl border ${
-                                  theme === 'dark'
-                                    ? 'bg-[#10182B] border-[#3478FF]/40'
-                                    : 'bg-white border-blue-200'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-2 mb-1">
-                                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#3478FF] dark:text-[#43D5ED]">
-                                    Exact English
-                                  </span>
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        speakText(
-                                          translationResult.exactEnglish ||
-                                            writingAssist?.banglishToEnglish ||
-                                            '',
-                                          'en-US',
-                                          'banglish-en'
-                                        )
-                                      }
-                                      className={`p-1.5 rounded-lg border ${subSurface} hover:text-[#3478FF]`}
-                                      title="Listen to English"
-                                    >
-                                      <Volume2 className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        copyToClipboard(
-                                          translationResult.exactEnglish ||
-                                            writingAssist?.banglishToEnglish ||
-                                            '',
-                                          'banglish-en'
-                                        )
-                                      }
-                                      className={`p-1.5 rounded-lg border ${subSurface} hover:text-[#3478FF]`}
-                                      title="Copy English"
-                                    >
-                                      {copiedKey === 'banglish-en' ? (
-                                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                      ) : (
-                                        <Copy className="w-3.5 h-3.5" />
-                                      )}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const en =
-                                          translationResult.exactEnglish ||
-                                          writingAssist?.banglishToEnglish ||
-                                          '';
-                                        if (en) handleSelectWordForTranslation(en);
-                                      }}
-                                      className="px-2 py-1 rounded-lg bg-[#3478FF]/15 text-[#3478FF] dark:text-[#43D5ED] text-[11px] font-bold hover:bg-[#3478FF]/25"
-                                    >
-                                      Explore
-                                    </button>
-                                  </div>
+                                <div className="grid grid-cols-1 gap-2.5">
+                                  {/* Exact Bengali Box */}
+                                  {(() => {
+                                    const exactBn =
+                                      translationResult.exactBengali ||
+                                      writingAssist?.banglishToBengali ||
+                                      translationResult.translatedText;
+                                    return (
+                                      <Card3D
+                                        intensity={4}
+                                        className={`p-3.5 rounded-2xl border ${
+                                          theme === 'dark'
+                                            ? 'bg-[#10182B]/90 border-emerald-500/35'
+                                            : 'bg-white border-emerald-200'
+                                        }`}
+                                      >
+                                        <div className="flex items-center justify-between gap-2 mb-1">
+                                          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                                            Exact বাংলা
+                                          </span>
+                                          <div className="flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              onClick={() => speakText(exactBn, 'bn-BD', 'banglish-bn')}
+                                              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 ${subSurface} hover:text-emerald-400`}
+                                              title="Listen to Bengali"
+                                            >
+                                              {loadingAudioKey === 'banglish-bn' ? (
+                                                <Loader2 className="w-3 h-3 animate-spin" />
+                                              ) : speakingKey === 'banglish-bn' ? (
+                                                <EqualizerBars />
+                                              ) : (
+                                                <Volume2 className="w-3 h-3" />
+                                              )}
+                                              <span>Listen</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => speakText(exactBn, 'bn-BD', 'banglish-bn-slow', { slow: true })}
+                                              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold ${subSurface} hover:text-emerald-400`}
+                                              title="0.65x Slow-Motion Bengali"
+                                            >
+                                              0.65×
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => copyToClipboard(exactBn, 'banglish-bn')}
+                                              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 ${subSurface} hover:text-emerald-400`}
+                                              title="Copy Bengali"
+                                            >
+                                              {copiedKey === 'banglish-bn' ? (
+                                                <Check className="w-3 h-3 text-emerald-400" />
+                                              ) : (
+                                                <Copy className="w-3 h-3" />
+                                              )}
+                                              <span>{copiedKey === 'banglish-bn' ? 'Copied' : 'Copy'}</span>
+                                            </button>
+                                          </div>
+                                        </div>
+                                        <p className="text-xl sm:text-2xl font-extrabold font-[var(--font-bn)] leading-snug">
+                                          {exactBn}
+                                        </p>
+                                      </Card3D>
+                                    );
+                                  })()}
+
+                                  {/* Exact English Box */}
+                                  {(() => {
+                                    const exactEn =
+                                      translationResult.exactEnglish ||
+                                      writingAssist?.banglishToEnglish ||
+                                      '';
+                                    return (
+                                      <Card3D
+                                        intensity={4}
+                                        className={`p-3.5 rounded-2xl border ${
+                                          theme === 'dark'
+                                            ? 'bg-[#10182B]/90 border-[#3478FF]/40'
+                                            : 'bg-white border-blue-200'
+                                        }`}
+                                      >
+                                        <div className="flex items-center justify-between gap-2 mb-1">
+                                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#3478FF] dark:text-[#43D5ED]">
+                                            Exact English
+                                          </span>
+                                          <div className="flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              onClick={() => speakText(exactEn, 'en-US', 'banglish-en')}
+                                              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 ${subSurface} hover:text-[#3478FF]`}
+                                              title="Listen to English"
+                                            >
+                                              {loadingAudioKey === 'banglish-en' ? (
+                                                <Loader2 className="w-3 h-3 animate-spin" />
+                                              ) : speakingKey === 'banglish-en' ? (
+                                                <EqualizerBars />
+                                              ) : (
+                                                <Volume2 className="w-3 h-3" />
+                                              )}
+                                              <span>Listen</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => speakText(exactEn, 'en-US', 'banglish-en-slow', { slow: true })}
+                                              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold ${subSurface} hover:text-[#3478FF]`}
+                                              title="0.65x Slow-Motion English"
+                                            >
+                                              0.65×
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => copyToClipboard(exactEn, 'banglish-en')}
+                                              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 ${subSurface} hover:text-[#3478FF]`}
+                                              title="Copy English"
+                                            >
+                                              {copiedKey === 'banglish-en' ? (
+                                                <Check className="w-3 h-3 text-emerald-400" />
+                                              ) : (
+                                                <Copy className="w-3 h-3" />
+                                              )}
+                                              <span>{copiedKey === 'banglish-en' ? 'Copied' : 'Copy'}</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (exactEn) handleSelectWordForTranslation(exactEn);
+                                              }}
+                                              className="px-2 py-1 rounded-lg bg-[#3478FF]/15 text-[#3478FF] dark:text-[#43D5ED] text-[11px] font-bold hover:bg-[#3478FF]/25"
+                                            >
+                                              Explore
+                                            </button>
+                                          </div>
+                                        </div>
+                                        <p className="text-lg sm:text-xl font-extrabold leading-snug">
+                                          {exactEn}
+                                        </p>
+                                      </Card3D>
+                                    );
+                                  })()}
                                 </div>
-                                <p className="text-lg sm:text-xl font-extrabold leading-snug">
-                                  {translationResult.exactEnglish || writingAssist?.banglishToEnglish}
+                              </div>
+                            ) : (
+                              /* Standard Elevated 2050 Translation Output */
+                              <div className="space-y-2.5">
+                                <p
+                                  dir={isRtlLanguage(targetLang) ? 'rtl' : 'ltr'}
+                                  className="text-2xl sm:text-3xl font-extrabold leading-snug font-[var(--font-bn)]"
+                                >
+                                  {activeTranslatedText}
                                 </p>
-                              </Card3D>
-                            </div>
-                          </div>
-                        ) : (
-                          /* Standard Elevated Translation Output */
-                          <div>
-                            <p className="text-2xl sm:text-3xl font-extrabold leading-snug font-[var(--font-bn)]">
-                              {translationResult.translatedText}
-                            </p>
-                            {(translationResult.phonetic || translationResult.phoneticUk) && (
-                              <div className={`flex flex-wrap items-center gap-2.5 mt-1.5 text-xs font-mono ${mutedText}`}>
-                                {translationResult.phonetic && <span>US {translationResult.phonetic}</span>}
-                                {translationResult.phoneticUk && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span>UK {translationResult.phoneticUk}</span>
-                                  </>
+
+                                {(translationResult.phonetic || translationResult.phoneticUk) && (
+                                  <div className={`flex flex-wrap items-center gap-2.5 text-xs font-mono ${mutedText}`}>
+                                    {translationResult.phonetic && <span>US {translationResult.phonetic}</span>}
+                                    {translationResult.phoneticUk && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span>UK {translationResult.phoneticUk}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+
+                                {/* Interactive Syllable & Pronunciation Stress Map */}
+                                {translationResult.syllableBreakdown && (
+                                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                    <span className={`text-[10px] font-bold uppercase tracking-wider ${quietText}`}>
+                                      Stress:
+                                    </span>
+                                    {translationResult.syllableBreakdown.split(/[·•-]/).map((seg, idx) => {
+                                      const part = seg.trim();
+                                      if (!part) return null;
+                                      const isStressed = part === part.toUpperCase() && /[A-Z]/.test(part);
+                                      return (
+                                        <button
+                                          key={`${part}-${idx}`}
+                                          type="button"
+                                          onClick={() =>
+                                            speakText(
+                                              translationResult.inputText,
+                                              effectiveSourceLang,
+                                              `syllable-slow`,
+                                              { slow: true }
+                                            )
+                                          }
+                                          className={`px-2 py-0.5 rounded-lg text-xs font-mono font-bold border transition-all ${
+                                            isStressed
+                                              ? 'bg-gradient-to-r from-[#3478FF]/25 to-[#8855FF]/25 border-[#43D5ED]/60 text-[#3478FF] dark:text-[#43D5ED] shadow-sm scale-105'
+                                              : theme === 'dark'
+                                                ? 'bg-[#18243D]/70 border-[#293652] text-[#A8B3CC]'
+                                                : 'bg-white border-[#E4E9F3] text-[#4E5A75]'
+                                          }`}
+                                          title="Click to hear 0.65× slow pronunciation"
+                                        >
+                                          {part}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
                                 )}
                               </div>
                             )}
-                          </div>
-                        )}
 
-                        {/* Instant POS & Verb Form Detection */}
-                        <div
-                          className={`pt-3 border-t text-xs space-y-1 ${
-                            theme === 'dark' ? 'border-[#293652]/60' : 'border-[#E4E9F3]'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-bold text-[#3478FF] dark:text-[#43D5ED]">
-                              {translationResult.detectedInfo.primaryPos}
-                            </span>
-                            <span aria-hidden="true" className="opacity-45">
-                              ·
-                            </span>
-                            <span className="font-bold font-[var(--font-bn)]">
-                              {translationResult.detectedInfo.primaryPosTarget}
-                            </span>
-                            {translationResult.detectedInfo.verbFormDetected && (
-                              <>
-                                <span aria-hidden="true" className="opacity-45">
-                                  ·
-                                </span>
-                                <span className={theme === 'dark' ? 'text-[#C4B5FD]' : 'text-[#7C3AED]'}>
-                                  {translationResult.detectedInfo.verbFormDetected}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                          {translationResult.detectedInfo.allPos &&
-                            translationResult.detectedInfo.allPos.length > 1 && (
-                              <div className={quietText}>
-                                Also: {translationResult.detectedInfo.allPos.join(' · ')}
+                            {/* Cultural Risk Radar */}
+                            {translationResult.culturalRisk && (
+                              <div
+                                className={`px-3 py-2 rounded-xl border text-xs flex items-start gap-2 ${
+                                  translationResult.culturalRisk.level === 'risky'
+                                    ? 'bg-rose-500/12 border-rose-500/45 text-rose-400'
+                                    : translationResult.culturalRisk.level === 'caution'
+                                      ? 'bg-amber-500/12 border-amber-500/45 text-amber-400'
+                                      : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-400'
+                                }`}
+                              >
+                                {translationResult.culturalRisk.level === 'safe' ? (
+                                  <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+                                ) : (
+                                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                                )}
+                                <div className="min-w-0">
+                                  <span className="font-extrabold uppercase tracking-wider text-[10px]">
+                                    Cultural Radar · {translationResult.culturalRisk.level}
+                                  </span>
+                                  {translationResult.culturalRisk.warningBn && (
+                                    <p className="font-[var(--font-bn)] text-xs opacity-95 mt-0.5">
+                                      {translationResult.culturalRisk.warningBn}
+                                    </p>
+                                  )}
+                                </div>
                               </div>
                             )}
+
+                            {/* Instant POS & Verb Form Detection */}
+                            <div
+                              className={`pt-2.5 border-t text-xs space-y-1 ${
+                                theme === 'dark' ? 'border-[#293652]/60' : 'border-[#E4E9F3]'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-[#3478FF] dark:text-[#43D5ED]">
+                                  {translationResult.detectedInfo.primaryPos}
+                                </span>
+                                <span aria-hidden="true" className="opacity-45">·</span>
+                                <span className="font-bold font-[var(--font-bn)]">
+                                  {translationResult.detectedInfo.primaryPosTarget}
+                                </span>
+                                {translationResult.detectedInfo.verbFormDetected && (
+                                  <>
+                                    <span aria-hidden="true" className="opacity-45">·</span>
+                                    <span className={theme === 'dark' ? 'text-[#C4B5FD]' : 'text-[#7C3AED]'}>
+                                      {translationResult.detectedInfo.verbFormDetected}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              {translationResult.detectedInfo.allPos &&
+                                translationResult.detectedInfo.allPos.length > 1 && (
+                                  <div className={quietText}>
+                                    Also: {translationResult.detectedInfo.allPos.join(' · ')}
+                                  </div>
+                                )}
+                            </div>
+                          </div>
+
+                          {/* BACK FACE (180° 3D BACK-TRANSLATION X-RAY) */}
+                          <div
+                            className={`[transform:rotateY(180deg)] [backface-visibility:hidden] p-4 rounded-2xl border space-y-3 ${
+                              xrayFlipped ? 'block' : 'hidden'
+                            } ${
+                              theme === 'dark'
+                                ? 'bg-gradient-to-br from-[#131F3A] via-[#0F172A] to-[#1A1438] border-[#43D5ED]/45'
+                                : 'bg-gradient-to-br from-[#EEF4FF] via-white to-[#F5F0FF] border-[#4169F5]/40'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#3478FF] dark:text-[#43D5ED] flex items-center gap-1.5">
+                                <FlipHorizontal2 className="w-3.5 h-3.5" />
+                                <span>3D Back-Translation X-Ray</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setXrayFlipped(false)}
+                                className="px-2.5 py-1 rounded-lg bg-[#3478FF]/15 text-[#3478FF] dark:text-[#43D5ED] text-[11px] font-bold hover:bg-[#3478FF]/25"
+                              >
+                                Flip Back
+                              </button>
+                            </div>
+                            <div className="space-y-1">
+                              <span className={`text-[11px] font-semibold ${quietText}`}>
+                                Literal Reverse Meaning
+                              </span>
+                              <p className="text-base sm:text-lg font-bold leading-relaxed">
+                                {translationResult.backTranslationXray ||
+                                  `Literally reads back as: "${translationResult.inputText}"`}
+                              </p>
+                            </div>
+                            {translationResult.nativeReactionBn && (
+                              <div className={`p-3 rounded-xl border ${subSurface}`}>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                                  How Native Speakers Hear It (বাংলা ব্যাখ্যা)
+                                </span>
+                                <p className="text-xs sm:text-sm font-[var(--font-bn)] mt-1 leading-relaxed">
+                                  {translationResult.nativeReactionBn}
+                                </p>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ) : (
-                      <div className="h-36 flex flex-col justify-center gap-2">
+                      <div className="h-40 flex flex-col justify-center gap-2">
                         <p className={`text-sm sm:text-base font-medium leading-relaxed ${quietText}`}>
-                          Type in English, বাংলা, or Banglish — get instant translation, spell & grammar fixes, Verb Forms (V1–V5), and animated visuals.
+                          Auto-Detect across 110+ languages, বাংলা, &amp; Banglish — with Tone Morphing, Cultural Risk Radar, 3D X-Ray Back-Translation, Verb Forms (V1–V5), and Neural Audio.
                         </p>
                       </div>
                     )}
                   </div>
 
-                  {/* Output Controls */}
-                  <div className="flex items-center justify-between gap-3 pt-3 mt-3 border-t border-[#293652]/20">
-                    <div className="flex items-center gap-2">
+                  {/* Output Controls: Listen + 0.65× Slow + 3D X-Ray + Practice Coach + Copy Target */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 mt-3 border-t border-[#293652]/20">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         disabled={!translationResult}
                         onClick={() =>
-                          translationResult && speakText(translationResult.translatedText, targetLang, 'target-output')
+                          translationResult && speakText(activeTranslatedText, targetLang, 'target-output')
                         }
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-40 ${
-                          theme === 'dark'
-                            ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-white'
-                            : 'bg-white border-[#E4E9F3] text-[#69748C] hover:text-[#18213A]'
-                        }`}
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                        <span>Listen</span>
-                      </button>
-                      {sourceLang === 'en' && translationResult && !translationResult.isBanglish && (
-                        <button
-                          type="button"
-                          onClick={() => speakText(translationResult.inputText, 'en-GB', 'target-uk')}
-                          className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
-                            theme === 'dark'
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-40 ${
+                          speakingKey === 'target-output'
+                            ? 'bg-[#3478FF]/20 border-[#3478FF] text-[#3478FF] dark:text-[#43D5ED]'
+                            : theme === 'dark'
                               ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-white'
                               : 'bg-white border-[#E4E9F3] text-[#69748C] hover:text-[#18213A]'
-                          }`}
-                        >
-                          UK Audio
-                        </button>
-                      )}
+                        }`}
+                        title={`Listen in ${targetLangMeta.name}`}
+                      >
+                        {loadingAudioKey === 'target-output' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : speakingKey === 'target-output' ? (
+                          <EqualizerBars />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>Listen</span>
+                      </button>
+
+                      {/* 0.65x Slow-Motion Pronunciation Button */}
+                      <button
+                        type="button"
+                        disabled={!translationResult}
+                        onClick={() =>
+                          translationResult &&
+                          speakText(activeTranslatedText, targetLang, 'target-slow', { slow: true })
+                        }
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 transition-all disabled:opacity-40 ${
+                          speakingKey === 'target-slow'
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-400'
+                            : theme === 'dark'
+                              ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-amber-300'
+                              : 'bg-white border-[#E4E9F3] text-[#69748C] hover:text-amber-600'
+                        }`}
+                        title="0.65× Slow-Motion Clear Pronunciation"
+                      >
+                        {loadingAudioKey === 'target-slow' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : speakingKey === 'target-slow' ? (
+                          <EqualizerBars />
+                        ) : (
+                          <Gauge className="w-3.5 h-3.5" />
+                        )}
+                        <span>Slow</span>
+                      </button>
+
+                      {/* 3D Back-Translation X-Ray 180° Flip Button */}
+                      <button
+                        type="button"
+                        disabled={!translationResult}
+                        onClick={() => setXrayFlipped((v) => !v)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 transition-all disabled:opacity-40 ${
+                          xrayFlipped
+                            ? 'bg-[#43D5ED]/20 border-[#43D5ED] text-[#3478FF] dark:text-[#43D5ED]'
+                            : theme === 'dark'
+                              ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-[#43D5ED]'
+                              : 'bg-white border-[#E4E9F3] text-[#69748C] hover:text-[#4169F5]'
+                        }`}
+                        title="Flip 180° to inspect literal Back-Translation X-Ray"
+                      >
+                        <FlipHorizontal2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">X-Ray</span>
+                      </button>
+
+                      {/* Pronunciation Shadowing Coach Trigger */}
+                      <button
+                        type="button"
+                        disabled={!translationResult}
+                        onClick={() => setCoachOpen(true)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 transition-all disabled:opacity-40 ${
+                          theme === 'dark'
+                            ? 'bg-[#18243D] border-[#293652] text-emerald-400 hover:border-emerald-400'
+                            : 'bg-white border-[#E4E9F3] text-emerald-600 hover:border-emerald-500'
+                        }`}
+                        title="Open Pronunciation Shadowing Coach (0–100% Fluency Score)"
+                      >
+                        <AudioLines className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Practice</span>
+                      </button>
                     </div>
 
+                    {/* Dedicated Target Panel Copy Button */}
                     <button
                       type="button"
                       disabled={!translationResult}
                       onClick={() =>
-                        translationResult && copyToClipboard(translationResult.translatedText, 'main-output')
+                        translationResult && copyToClipboard(activeTranslatedText, 'main-output')
                       }
-                      className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-40 ${
-                        theme === 'dark'
-                          ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-white'
-                          : 'bg-white border-[#E4E9F3] text-[#69748C] hover:text-[#18213A]'
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-40 ${
+                        copiedKey === 'main-output'
+                          ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-400'
+                          : theme === 'dark'
+                            ? 'bg-[#18243D] border-[#293652] text-[#A8B3CC] hover:text-white'
+                            : 'bg-white border-[#E4E9F3] text-[#69748C] hover:text-[#18213A]'
                       }`}
+                      title={`Copy ${targetLangMeta.name} (Ctrl/Cmd+Shift+C)`}
                     >
                       {copiedKey === 'main-output' ? (
                         <Check className="w-3.5 h-3.5 text-emerald-400" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
-                      <span>{copiedKey === 'main-output' ? 'Copied' : 'Copy'}</span>
+                      <span>
+                        {copiedKey === 'main-output' ? 'Copied' : `Copy ${targetLangMeta.name}`}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -2555,6 +3191,7 @@ export default function App() {
                 detailsError={detailsError}
                 theme={theme}
                 onSpeak={speakText}
+                speakingKey={speakingKey}
                 onSelectWord={handleSelectWordForTranslation}
                 onJumpToStories={() =>
                   storiesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -2579,6 +3216,37 @@ export default function App() {
                 />
               </div>
             )}
+          </div>
+        )}
+
+        {/* ================= 1B. LIVE FACE-TO-FACE CONVERSATION INTERPRETER ================= */}
+        {activeTab === 'conversation' && (
+          <div className="max-w-5xl mx-auto animate-fade-soft">
+            <FaceToFaceMode
+              theme={theme}
+              langA={f2fLangA}
+              langB={f2fLangB}
+              onOpenPickerA={() => setLangPickerMode('f2fA')}
+              onOpenPickerB={() => setLangPickerMode('f2fB')}
+              onSwapSpeakers={() => {
+                setF2fLangA(f2fLangB);
+                setF2fLangB(f2fLangA);
+              }}
+              onSpeak={speakText}
+              speakingKey={speakingKey}
+              onSaveTranscript={(turns: ConversationTurn[]) => {
+                turns.forEach((turn) => {
+                  recordSavedPhrase({
+                    text: turn.originalText,
+                    translatedText: turn.translatedText,
+                    sourceLang: turn.sourceLang,
+                    targetLang: turn.targetLang,
+                    entryType: 'Translation',
+                    isBanglish: false,
+                  });
+                });
+              }}
+            />
           </div>
         )}
 
@@ -2670,10 +3338,24 @@ export default function App() {
                 <div className="flex flex-wrap items-start justify-between gap-4 pb-6 border-b border-[#293652]/25">
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-baseline gap-3">
-                      <h2 className="text-3xl sm:text-4xl font-extrabold text-[#3478FF] dark:text-[#43D5ED]">
-                        {dictResult.word}
-                      </h2>
-                      <span className="text-xl font-bold font-[var(--font-bn)]">{dictResult.banglaMeaning}</span>
+                      <button
+                        type="button"
+                        onClick={() => speakText(dictResult.word, 'en-US', 'dict-head')}
+                        className="text-left text-3xl sm:text-4xl font-extrabold text-[#3478FF] dark:text-[#43D5ED] hover:opacity-85 flex items-center gap-2.5"
+                        title="Click to pronounce"
+                      >
+                        <span>{dictResult.word}</span>
+                        {speakingKey === 'dict-head' && <EqualizerBars />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => speakText(dictResult.banglaMeaning, 'bn-BD', 'dict-head-bn')}
+                        className="text-xl font-bold font-[var(--font-bn)] hover:text-emerald-400 flex items-center gap-1.5"
+                        title="Click to hear Bengali meaning"
+                      >
+                        <span>{dictResult.banglaMeaning}</span>
+                        {speakingKey === 'dict-head-bn' && <EqualizerBars className="text-emerald-400" />}
+                      </button>
                     </div>
                     <div className={`flex flex-wrap items-center gap-2.5 text-xs font-mono ${mutedText}`}>
                       <span>US {dictResult.phonetic}</span>
@@ -2693,19 +3375,34 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => speakText(dictResult.word, 'en-US')}
-                      className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 hover:border-[#3478FF] ${subSurface}`}
+                      onClick={() => speakText(dictResult.word, 'en-US', 'dict-us')}
+                      className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 hover:border-[#3478FF] ${
+                        speakingKey === 'dict-us' ? 'border-[#3478FF] bg-[#3478FF]/15 text-[#3478FF]' : subSurface
+                      }`}
                     >
-                      <Volume2 className="w-4 h-4 text-[#3478FF]" />
+                      {speakingKey === 'dict-us' ? <EqualizerBars /> : <Volume2 className="w-4 h-4 text-[#3478FF]" />}
                       <span>US</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => speakText(dictResult.word, 'en-GB')}
-                      className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 hover:border-[#43D5ED] ${subSurface}`}
+                      onClick={() => speakText(dictResult.word, 'en-GB', 'dict-uk')}
+                      className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 hover:border-[#43D5ED] ${
+                        speakingKey === 'dict-uk' ? 'border-[#43D5ED] bg-[#43D5ED]/15 text-[#43D5ED]' : subSurface
+                      }`}
                     >
-                      <Volume2 className="w-4 h-4 text-[#43D5ED]" />
+                      {speakingKey === 'dict-uk' ? <EqualizerBars /> : <Volume2 className="w-4 h-4 text-[#43D5ED]" />}
                       <span>UK</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => speakText(dictResult.word, 'en-US', 'dict-slow', { slow: true })}
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1 hover:border-amber-400 ${
+                        speakingKey === 'dict-slow' ? 'border-amber-400 bg-amber-500/15 text-amber-400' : subSurface
+                      }`}
+                      title="0.65× Slow pronunciation"
+                    >
+                      <Gauge className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Slow</span>
                     </button>
                     <button
                       type="button"
@@ -2752,22 +3449,36 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Verb Forms (V1–V5) */}
+                {/* Verb Forms (V1–V5) — Click any form to pronounce */}
                 {dictResult.verbForms && dictResult.verbForms.length > 0 && (
                   <div className="space-y-3">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#3478FF] dark:text-[#43D5ED]">
-                      Verb Forms (V1–V5)
+                      Verb Forms (V1–V5 · Click to Listen)
                     </h3>
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                      {dictResult.verbForms.map((vf, i) => (
-                        <Card3D key={i} intensity={6} className={`p-3.5 rounded-2xl border ${subSurface}`}>
-                          <div className="font-mono text-[11px] font-bold text-[#3478FF] dark:text-[#43D5ED]">
-                            {vf.code}
-                          </div>
-                          <div className="text-base font-bold mt-0.5">{vf.form}</div>
-                          <div className={`text-xs font-[var(--font-bn)] mt-0.5 ${mutedText}`}>{vf.bnMeaning}</div>
-                        </Card3D>
-                      ))}
+                      {dictResult.verbForms.map((vf, i) => {
+                        const key = `dict-vf-${i}`;
+                        const active = speakingKey === key;
+                        return (
+                          <Card3D
+                            key={i}
+                            intensity={6}
+                            onClick={() => speakText(vf.form, 'en-US', key)}
+                            className={`cursor-pointer p-3.5 rounded-2xl border transition-all ${
+                              active ? 'border-[#43D5ED] ring-1 ring-[#43D5ED]/45 bg-[#3478FF]/10' : `${subSurface} hover:border-[#3478FF]`
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-mono text-[11px] font-bold text-[#3478FF] dark:text-[#43D5ED]">
+                                {vf.code}
+                              </span>
+                              {active ? <EqualizerBars className="text-[#43D5ED]" /> : <Volume2 className="w-3 h-3 opacity-50" />}
+                            </div>
+                            <div className="text-base font-bold mt-0.5">{vf.form}</div>
+                            <div className={`text-xs font-[var(--font-bn)] mt-0.5 ${mutedText}`}>{vf.bnMeaning}</div>
+                          </Card3D>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -2779,51 +3490,85 @@ export default function App() {
                       Phrasal Verbs &amp; Verb Phrases
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                      {dictResult.phrasalVerbs.map((pv, i) => (
-                        <Card3D key={i} intensity={5} className={`p-4 rounded-2xl border space-y-2 ${subSurface}`}>
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleSelectWordForTranslation(pv.phrase)}
-                              className="text-left text-base font-extrabold text-[#3478FF] dark:text-[#43D5ED] hover:underline"
-                            >
-                              {pv.phrase}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => speakText(pv.phrase, 'en', `dict-pv-${i}`)}
-                              className="p-1.5 rounded-lg text-[#3478FF] dark:text-[#43D5ED] hover:bg-[#3478FF]/10 shrink-0"
-                              title="Listen"
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                          {pv.bnMeaning && (
-                            <p className="text-sm font-bold font-[var(--font-bn)] text-emerald-500 dark:text-emerald-400">
-                              {pv.bnMeaning}
-                            </p>
-                          )}
-                          {pv.meaningEn && <p className={`text-xs leading-relaxed ${mutedText}`}>{pv.meaningEn}</p>}
-                          {pv.exampleEn && (
-                            <div className="pt-2 border-t border-[#293652]/20 space-y-1">
-                              <div className="flex items-start justify-between gap-2">
-                                <p className="text-xs font-medium leading-relaxed">{pv.exampleEn}</p>
+                      {dictResult.phrasalVerbs.map((pv, i) => {
+                        const pvKey = `dict-pv-${i}`;
+                        const active = speakingKey === pvKey;
+                        return (
+                          <Card3D
+                            key={i}
+                            intensity={5}
+                            onClick={() => speakText(pv.phrase, 'en-US', pvKey)}
+                            className={`cursor-pointer p-4 rounded-2xl border space-y-2 transition-all ${
+                              active ? 'border-[#43D5ED] ring-1 ring-[#43D5ED]/45 bg-[#3478FF]/10' : `${subSurface} hover:border-[#8855FF]/60`
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  speakText(pv.phrase, 'en-US', pvKey);
+                                }}
+                                className="text-left text-base font-extrabold text-[#3478FF] dark:text-[#43D5ED] hover:underline flex items-center gap-1.5"
+                              >
+                                <span>{pv.phrase}</span>
+                                {active && <EqualizerBars />}
+                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => speakText(pv.exampleEn, 'en', `dict-pv-ex-${i}`)}
-                                  className={`p-1 rounded-md shrink-0 ${quietText} hover:text-[#3478FF]`}
-                                  title="Listen example"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    speakText(pv.phrase, 'en-US', pvKey);
+                                  }}
+                                  className="p-1.5 rounded-lg text-[#3478FF] dark:text-[#43D5ED] hover:bg-[#3478FF]/10"
+                                  title="Listen"
                                 >
-                                  <Volume2 className="w-3 h-3" />
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectWordForTranslation(pv.phrase);
+                                  }}
+                                  className="p-1.5 rounded-lg text-[#8855FF] hover:bg-[#8855FF]/10"
+                                  title="Translate phrase"
+                                >
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
                                 </button>
                               </div>
-                              {pv.exampleBn && (
-                                <p className={`text-xs font-[var(--font-bn)] ${mutedText}`}>{pv.exampleBn}</p>
-                              )}
                             </div>
-                          )}
-                        </Card3D>
-                      ))}
+                            {pv.bnMeaning && (
+                              <p className="text-sm font-bold font-[var(--font-bn)] text-emerald-500 dark:text-emerald-400">
+                                {pv.bnMeaning}
+                              </p>
+                            )}
+                            {pv.meaningEn && <p className={`text-xs leading-relaxed ${mutedText}`}>{pv.meaningEn}</p>}
+                            {pv.exampleEn && (
+                              <div className="pt-2 border-t border-[#293652]/20 space-y-1">
+                                <div className="flex items-start justify-between gap-2">
+                                  <p className="text-xs font-medium leading-relaxed">{pv.exampleEn}</p>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      speakText(pv.exampleEn, 'en-US', `dict-pv-ex-${i}`);
+                                    }}
+                                    className={`p-1 rounded-md shrink-0 ${quietText} hover:text-[#3478FF]`}
+                                    title="Listen example"
+                                  >
+                                    {speakingKey === `dict-pv-ex-${i}` ? <EqualizerBars /> : <Volume2 className="w-3 h-3" />}
+                                  </button>
+                                </div>
+                                {pv.exampleBn && (
+                                  <p className={`text-xs font-[var(--font-bn)] ${mutedText}`}>{pv.exampleBn}</p>
+                                )}
+                              </div>
+                            )}
+                          </Card3D>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -2833,15 +3578,29 @@ export default function App() {
                   {dictResult.collocations && dictResult.collocations.length > 0 && (
                     <div className="lg:col-span-7 space-y-3">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#3478FF] dark:text-[#43D5ED]">
-                        Common Collocations
+                        Common Collocations (Click to Listen)
                       </h3>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {dictResult.collocations.map((col, i) => (
-                          <Card3D key={i} intensity={4} className={`p-3.5 rounded-xl border ${subSurface}`}>
-                            <div className="text-sm font-bold">{col.phrase}</div>
-                            <div className={`text-xs font-[var(--font-bn)] mt-0.5 ${mutedText}`}>{col.bnMeaning}</div>
-                          </Card3D>
-                        ))}
+                        {dictResult.collocations.map((col, i) => {
+                          const key = `dict-col-${i}`;
+                          const active = speakingKey === key;
+                          return (
+                            <Card3D
+                              key={i}
+                              intensity={4}
+                              onClick={() => speakText(col.phrase, 'en-US', key)}
+                              className={`cursor-pointer p-3.5 rounded-xl border transition-all ${
+                                active ? 'border-[#43D5ED] ring-1 ring-[#43D5ED]/45 bg-[#3478FF]/10' : `${subSurface} hover:border-[#3478FF]`
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-bold">{col.phrase}</span>
+                                {active ? <EqualizerBars className="text-[#43D5ED]" /> : <Volume2 className="w-3.5 h-3.5 opacity-55 shrink-0" />}
+                              </div>
+                              <div className={`text-xs font-[var(--font-bn)] mt-0.5 ${mutedText}`}>{col.bnMeaning}</div>
+                            </Card3D>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -2856,67 +3615,160 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Word Family + Synonyms + Antonyms */}
+                {/* Word Family + Synonyms + Antonyms (Click-to-Speak + Separate Lookup Button) */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-4 border-t border-[#293652]/25">
                   <div className="space-y-2.5">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#3478FF]">Word Family</h3>
                     <div className="space-y-2">
-                      {dictResult.wordFamily?.map((wf, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => setDictQuery(wf.word)}
-                          className={`w-full p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition-all hover:-translate-y-0.5 hover:border-[#3478FF] ${subSurface}`}
-                        >
-                          <div>
-                            <div className="text-sm font-bold">{wf.word}</div>
-                            <div className={`text-xs font-[var(--font-bn)] ${mutedText}`}>
-                              {wf.pos} · {wf.bnMeaning}
+                      {dictResult.wordFamily?.map((wf, i) => {
+                        const key = `dict-wfam-${i}`;
+                        const active = speakingKey === key;
+                        return (
+                          <div
+                            key={i}
+                            onClick={() => speakText(wf.word, 'en-US', key)}
+                            className={`cursor-pointer w-full p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition-all hover:-translate-y-0.5 ${
+                              active ? 'border-[#43D5ED] bg-[#3478FF]/10' : `${subSurface} hover:border-[#3478FF]`
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold flex items-center gap-1.5">
+                                <span>{wf.word}</span>
+                                {active && <EqualizerBars className="text-[#43D5ED]" />}
+                              </div>
+                              <div className={`text-xs font-[var(--font-bn)] truncate ${mutedText}`}>
+                                {wf.pos} · {wf.bnMeaning}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  speakText(wf.word, 'en-US', key);
+                                }}
+                                className="p-1.5 rounded-lg text-[#3478FF] hover:bg-[#3478FF]/15"
+                                title="Pronounce"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDictQuery(wf.word);
+                                }}
+                                className="p-1.5 rounded-lg text-[#3478FF] hover:bg-[#3478FF]/15"
+                                title="Look up in Dictionary"
+                              >
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           </div>
-                          <ArrowUpRight className="w-3.5 h-3.5 text-[#3478FF]" />
-                        </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 
                   <div className="space-y-2.5">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Synonyms</h3>
                     <div className="space-y-2">
-                      {dictResult.synonyms?.map((syn, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => setDictQuery(syn.word)}
-                          className={`w-full p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition-all hover:-translate-y-0.5 hover:border-emerald-400 ${subSurface}`}
-                        >
-                          <div>
-                            <div className="text-sm font-bold">{syn.word}</div>
-                            <div className={`text-xs font-[var(--font-bn)] ${mutedText}`}>{syn.bnMeaning}</div>
+                      {dictResult.synonyms?.map((syn, i) => {
+                        const key = `dict-syn-${i}`;
+                        const active = speakingKey === key;
+                        return (
+                          <div
+                            key={i}
+                            onClick={() => speakText(syn.word, 'en-US', key)}
+                            className={`cursor-pointer w-full p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition-all hover:-translate-y-0.5 ${
+                              active ? 'border-emerald-400 bg-emerald-500/10' : `${subSurface} hover:border-emerald-400`
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold flex items-center gap-1.5">
+                                <span>{syn.word}</span>
+                                {active && <EqualizerBars className="text-emerald-400" />}
+                              </div>
+                              <div className={`text-xs font-[var(--font-bn)] truncate ${mutedText}`}>{syn.bnMeaning}</div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  speakText(syn.word, 'en-US', key);
+                                }}
+                                className="p-1.5 rounded-lg text-emerald-400 hover:bg-emerald-500/15"
+                                title="Pronounce"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDictQuery(syn.word);
+                                }}
+                                className="p-1.5 rounded-lg text-emerald-400 hover:bg-emerald-500/15"
+                                title="Look up in Dictionary"
+                              >
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400" />
-                        </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 
                   <div className="space-y-2.5">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-rose-400">Antonyms</h3>
                     <div className="space-y-2">
-                      {dictResult.antonyms?.map((ant, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => setDictQuery(ant.word)}
-                          className={`w-full p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition-all hover:-translate-y-0.5 hover:border-rose-400 ${subSurface}`}
-                        >
-                          <div>
-                            <div className="text-sm font-bold">{ant.word}</div>
-                            <div className={`text-xs font-[var(--font-bn)] ${mutedText}`}>{ant.bnMeaning}</div>
+                      {dictResult.antonyms?.map((ant, i) => {
+                        const key = `dict-ant-${i}`;
+                        const active = speakingKey === key;
+                        return (
+                          <div
+                            key={i}
+                            onClick={() => speakText(ant.word, 'en-US', key)}
+                            className={`cursor-pointer w-full p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition-all hover:-translate-y-0.5 ${
+                              active ? 'border-rose-400 bg-rose-500/10' : `${subSurface} hover:border-rose-400`
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold flex items-center gap-1.5">
+                                <span>{ant.word}</span>
+                                {active && <EqualizerBars className="text-rose-400" />}
+                              </div>
+                              <div className={`text-xs font-[var(--font-bn)] truncate ${mutedText}`}>{ant.bnMeaning}</div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  speakText(ant.word, 'en-US', key);
+                                }}
+                                className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15"
+                                title="Pronounce"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDictQuery(ant.word);
+                                }}
+                                className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15"
+                                title="Look up in Dictionary"
+                              >
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          <ArrowUpRight className="w-3.5 h-3.5 text-rose-400" />
-                        </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -2973,17 +3825,57 @@ export default function App() {
               <div className="space-y-1">
                 <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">3D Vocabulary Flashcards</h1>
                 <p className={`text-sm ${mutedText}`}>
-                  Click any card to flip in 3D · {savedVocab.length} saved in your deck.
+                  Click card background to flip in 3D · Click word or speaker to pronounce · {savedVocab.length} saved.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setVocabFormOpen((v) => !v)}
-                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#3478FF] to-[#8855FF] text-white text-xs font-bold flex items-center gap-1.5 shadow-md hover:opacity-95"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{vocabFormOpen ? 'Close' : 'Add Flashcard'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadStudySheetMarkdown(
+                      'Vocabulary-Flashcards',
+                      allFlashcards.map((c) => ({
+                        term: c.word,
+                        translation: c.meaning,
+                        meta: c.pos,
+                        example: c.example,
+                      }))
+                    )
+                  }
+                  className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${subSurface} hover:border-[#3478FF]`}
+                  title="Download Study Sheet (.md)"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#3478FF]" />
+                  <span>.md</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadStudySheetCsv(
+                      'Vocabulary-Flashcards',
+                      allFlashcards.map((c) => ({
+                        term: c.word,
+                        translation: c.meaning,
+                        meta: c.pos,
+                        example: c.example,
+                      }))
+                    )
+                  }
+                  className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${subSurface} hover:border-emerald-400`}
+                  title="Download Excel/CSV Study Sheet (.csv)"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>.csv</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVocabFormOpen((v) => !v)}
+                  className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#3478FF] to-[#8855FF] text-white text-xs font-bold flex items-center gap-1.5 shadow-md hover:opacity-95"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{vocabFormOpen ? 'Close' : 'Add Flashcard'}</span>
+                </button>
+              </div>
             </div>
 
             {vocabFormOpen && (
@@ -3097,12 +3989,31 @@ export default function App() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  speakText(card.word, 'en-US');
+                                  speakText(card.word, 'en-US', `fc-word-${card.id}`);
                                 }}
-                                className={`p-2 rounded-xl border ${subSurface} hover:text-[#3478FF]`}
+                                className={`p-2 rounded-xl border ${
+                                  speakingKey === `fc-word-${card.id}`
+                                    ? 'border-[#43D5ED] bg-[#3478FF]/15 text-[#43D5ED]'
+                                    : `${subSurface} hover:text-[#3478FF]`
+                                }`}
                                 title="Listen"
                               >
-                                <Volume2 className="w-4 h-4" />
+                                {speakingKey === `fc-word-${card.id}` ? <EqualizerBars /> : <Volume2 className="w-4 h-4" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  speakText(card.word, 'en-US', `fc-slow-${card.id}`, { slow: true });
+                                }}
+                                className={`px-2 py-2 rounded-xl border text-[11px] font-bold ${
+                                  speakingKey === `fc-slow-${card.id}`
+                                    ? 'border-amber-400 bg-amber-500/15 text-amber-400'
+                                    : `${subSurface} hover:text-amber-400`
+                                }`}
+                                title="0.65× Slow pronunciation"
+                              >
+                                0.65×
                               </button>
                               {card.isUserSaved && (
                                 <button
@@ -3121,9 +4032,20 @@ export default function App() {
                           </div>
 
                           <div className="space-y-3">
-                            <h2 className="text-4xl sm:text-5xl font-extrabold tracking-tight">{card.word}</h2>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                speakText(card.word, 'en-US', `fc-word-${card.id}`);
+                              }}
+                              className="text-4xl sm:text-5xl font-extrabold tracking-tight hover:text-[#43D5ED] transition-colors inline-flex items-center gap-3"
+                              title="Click word to pronounce"
+                            >
+                              <span>{card.word}</span>
+                              {speakingKey === `fc-word-${card.id}` && <EqualizerBars className="text-[#43D5ED]" />}
+                            </button>
                             <p className={`text-xs font-medium ${quietText}`}>
-                              Click to flip · Card {safeIdx + 1} of {filteredFlashcards.length}
+                              Click card to flip · Card {safeIdx + 1} of {filteredFlashcards.length}
                             </p>
                           </div>
                         </div>
@@ -3140,7 +4062,18 @@ export default function App() {
                             <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
                               Bangla Meaning
                             </span>
-                            <h2 className="text-3xl font-extrabold font-[var(--font-bn)]">{card.meaning}</h2>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                speakText(card.meaning, 'bn-BD', `fc-bn-${card.id}`);
+                              }}
+                              className="text-3xl font-extrabold font-[var(--font-bn)] hover:text-emerald-400 transition-colors inline-flex items-center gap-2"
+                              title="Click to hear Bengali pronunciation"
+                            >
+                              <span>{card.meaning}</span>
+                              {speakingKey === `fc-bn-${card.id}` && <EqualizerBars className="text-emerald-400" />}
+                            </button>
                             {card.example && (
                               <p className={`text-sm italic leading-relaxed ${mutedText}`}>“{card.example}”</p>
                             )}
@@ -3150,11 +4083,15 @@ export default function App() {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    speakText(card.example, 'en-US');
+                                    speakText(card.example, 'en-US', `fc-ex-${card.id}`);
                                   }}
                                   className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${subSurface}`}
                                 >
-                                  <Volume2 className="w-3.5 h-3.5 text-[#3478FF]" />
+                                  {speakingKey === `fc-ex-${card.id}` ? (
+                                    <EqualizerBars className="text-[#3478FF]" />
+                                  ) : (
+                                    <Volume2 className="w-3.5 h-3.5 text-[#3478FF]" />
+                                  )}
                                   <span>Listen Example</span>
                                 </button>
                               )}
@@ -3476,53 +4413,131 @@ export default function App() {
 
             {familyData && (
               <div className={`p-6 sm:p-8 rounded-3xl border space-y-6 ${surfaceCard}`}>
-                <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-[#293652]/25">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#293652]/25">
                   <div>
                     <span className={`text-xs font-semibold ${quietText}`}>Root Word</span>
-                    <div className="flex items-baseline gap-3 mt-0.5">
-                      <h2 className="text-3xl font-extrabold text-[#3478FF] dark:text-[#43D5ED] uppercase">
-                        {familyData.root}
-                      </h2>
+                    <div className="flex flex-wrap items-center gap-3 mt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => speakText(familyData.root, 'en-US', 'wf-root')}
+                        className="group inline-flex items-center gap-2 text-left"
+                        title={`Pronounce ${familyData.root}`}
+                      >
+                        <h2 className="text-3xl font-extrabold text-[#3478FF] dark:text-[#43D5ED] uppercase group-hover:underline">
+                          {familyData.root}
+                        </h2>
+                        <span className="p-1.5 rounded-lg bg-[#3478FF]/12 text-[#3478FF] dark:text-[#43D5ED]">
+                          {speakingKey === 'wf-root' ? <EqualizerBars /> : <Volume2 className="w-4 h-4" />}
+                        </span>
+                      </button>
                       {familyData.rootMeaningBn && (
                         <span className="text-lg font-bold font-[var(--font-bn)]">{familyData.rootMeaningBn}</span>
                       )}
                     </div>
                   </div>
-                  <span className={`text-xs font-mono ${quietText}`}>
-                    {familyData.relations?.length || 0} forms
-                  </span>
+
+                  <div className="flex items-center gap-2.5">
+                    <span className={`text-xs font-mono ${quietText}`}>
+                      {familyData.relations?.length || 0} forms
+                    </span>
+                    <div
+                      className={`inline-flex items-center p-1 rounded-xl border ${
+                        theme === 'dark'
+                          ? 'bg-[#080E1E]/80 border-[#293652]'
+                          : 'bg-[#F0F4FC] border-[#D5DFEE]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setFamilyViewMode('galaxy')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
+                          familyViewMode === 'galaxy'
+                            ? 'bg-gradient-to-r from-[#3478FF] to-[#8855FF] text-white shadow-sm'
+                            : `${mutedText} hover:text-[#3478FF]`
+                        }`}
+                      >
+                        <Orbit className="w-3.5 h-3.5" />
+                        <span>3D Galaxy</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFamilyViewMode('grid')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
+                          familyViewMode === 'grid'
+                            ? 'bg-gradient-to-r from-[#3478FF] to-[#8855FF] text-white shadow-sm'
+                            : `${mutedText} hover:text-[#3478FF]`
+                        }`}
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5" />
+                        <span>Grid View</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {familyData.relations?.map((rel, i) => (
-                    <Card3D
-                      key={i}
-                      intensity={6}
-                      onClick={() => handleSelectWordForTranslation(rel.word)}
-                      className={`cursor-pointer text-left p-5 rounded-2xl border transition-colors hover:border-[#3478FF] ${subSurface}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-lg font-bold text-[#3478FF] dark:text-[#43D5ED]">{rel.word}</span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              speakText(rel.word, 'en-US');
-                            }}
-                            className={`p-1.5 rounded-lg ${quietText} hover:text-[#3478FF]`}
-                            title={`Listen to ${rel.word}`}
-                          >
-                            <Volume2 className="w-3.5 h-3.5" />
-                          </button>
-                          <ArrowUpRight className="w-4 h-4 text-[#3478FF]" />
-                        </div>
-                      </div>
-                      <div className={`text-xs font-semibold mt-0.5 ${quietText}`}>{rel.relation}</div>
-                      <p className={`text-sm mt-2 font-[var(--font-bn)] ${mutedText}`}>{rel.meaning}</p>
-                    </Card3D>
-                  ))}
-                </div>
+                {familyViewMode === 'galaxy' ? (
+                  <WordGalaxy3D
+                    rootWord={familyData.root}
+                    rootMeaningBn={familyData.rootMeaningBn}
+                    relations={(familyData.relations || []).map((rel) => ({
+                      word: rel.word,
+                      pos: rel.relation,
+                      meaningBn: rel.meaning,
+                    }))}
+                    theme={theme}
+                    zeroLagMode={zeroLagMode}
+                    onSpeak={speakText}
+                    onTranslateWord={handleSelectWordForTranslation}
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {familyData.relations?.map((rel, i) => {
+                      const cardKey = `wf-card-${i}`;
+                      const isSpeakingCard = speakingKey === cardKey;
+                      return (
+                        <Card3D
+                          key={i}
+                          intensity={6}
+                          onClick={() => speakText(rel.word, 'en-US', cardKey)}
+                          className={`cursor-pointer text-left p-5 rounded-2xl border transition-all hover:border-[#3478FF] ${
+                            isSpeakingCard
+                              ? 'border-[#3478FF] ring-2 ring-[#3478FF]/25 bg-[#3478FF]/10'
+                              : subSurface
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-lg font-bold text-[#3478FF] dark:text-[#43D5ED]">
+                              {rel.word}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`p-1.5 rounded-lg ${
+                                  isSpeakingCard ? 'text-[#3478FF] dark:text-[#43D5ED]' : quietText
+                                }`}
+                                title={`Click card to listen to ${rel.word}`}
+                              >
+                                {isSpeakingCard ? <EqualizerBars /> : <Volume2 className="w-3.5 h-3.5" />}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectWordForTranslation(rel.word);
+                                }}
+                                className={`p-1.5 rounded-lg border transition-colors ${subSurface} text-[#3478FF] hover:bg-[#3478FF] hover:text-white`}
+                                title={`Open full translation for ${rel.word}`}
+                              >
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className={`text-xs font-semibold mt-0.5 ${quietText}`}>{rel.relation}</div>
+                          <p className={`text-sm mt-2 font-[var(--font-bn)] ${mutedText}`}>{rel.meaning}</p>
+                        </Card3D>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -3697,16 +4712,66 @@ export default function App() {
                   Everything you type is saved here and auto-suggested when you type similar phrases.
                 </p>
               </div>
-              {!user && authReady && (
-                <button
-                  type="button"
-                  onClick={handleGoogleSignIn}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#3478FF] to-[#8855FF] text-white text-xs font-bold flex items-center gap-1.5 shadow-md"
-                >
-                  <Cloud className="w-3.5 h-3.5" />
-                  <span>Sync with Cloud DB</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {filteredHistory.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadStudySheetMarkdown(
+                          'Phrase History',
+                          filteredHistory.map((item) => ({
+                            term: item.text,
+                            translation:
+                              item.isBanglish && item.bengaliText
+                                ? `${item.bengaliText}${item.englishText ? ` (${item.englishText})` : ''}`
+                                : item.translatedText,
+                            meta: item.entryType,
+                            example: `${item.sourceLang.toUpperCase()} → ${item.targetLang.toUpperCase()}`,
+                          }))
+                        )
+                      }
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors hover:border-[#3478FF] ${subSurface}`}
+                      title="Download Markdown Study Sheet"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#3478FF]" />
+                      <span>Export .md</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadStudySheetCsv(
+                          'Phrase History',
+                          filteredHistory.map((item) => ({
+                            term: item.text,
+                            translation:
+                              item.isBanglish && item.bengaliText
+                                ? `${item.bengaliText}${item.englishText ? ` (${item.englishText})` : ''}`
+                                : item.translatedText,
+                            meta: item.entryType,
+                            example: `${item.sourceLang.toUpperCase()} → ${item.targetLang.toUpperCase()}`,
+                          }))
+                        )
+                      }
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors hover:border-emerald-400 ${subSurface}`}
+                      title="Download CSV Study Sheet (UTF-8)"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Export .csv</span>
+                    </button>
+                  </>
+                )}
+                {!user && authReady && (
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#3478FF] to-[#8855FF] text-white text-xs font-bold flex items-center gap-1.5 shadow-md"
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>Sync with Cloud DB</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className={`flex items-center gap-3 px-4 py-3 rounded-2xl border ${surfaceCard}`}>
@@ -3727,52 +4792,72 @@ export default function App() {
 
             {filteredHistory.length > 0 ? (
               <div className={`rounded-3xl border overflow-hidden ${surfaceCard}`}>
-                {filteredHistory.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`p-4 sm:p-5 flex items-center justify-between gap-4 border-b last:border-0 transition-colors ${
-                      theme === 'dark'
-                        ? 'border-[#293652]/50 hover:bg-[#18243D]/40'
-                        : 'border-[#E4E9F3] hover:bg-[#EDF2FC]/50'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSelectWordForTranslation(item.text)}
-                      className="flex-1 text-left space-y-1 min-w-0"
+                {filteredHistory.map((item) => {
+                  const histSpeakKey = `hist-${item.id}`;
+                  const histActive = speakingKey === histSpeakKey;
+                  const speakTargetText =
+                    item.isBanglish && item.bengaliText ? item.bengaliText : item.translatedText || item.text;
+                  const speakTargetLang =
+                    item.isBanglish && item.bengaliText ? 'bn' : item.targetLang || 'en';
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-4 sm:p-5 flex items-center justify-between gap-4 border-b last:border-0 transition-colors ${
+                        theme === 'dark'
+                          ? 'border-[#293652]/50 hover:bg-[#18243D]/40'
+                          : 'border-[#E4E9F3] hover:bg-[#EDF2FC]/50'
+                      }`}
                     >
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                        <span className={item.isBanglish ? 'text-emerald-400' : 'text-[#3478FF] dark:text-[#43D5ED]'}>
-                          {item.entryType}
-                        </span>
-                        {item.usageCount > 1 && (
-                          <span className={quietText}>· Used {item.usageCount}×</span>
-                        )}
-                      </div>
-                      <p className="text-sm sm:text-base font-bold truncate">{item.text}</p>
-                      <p className={`text-xs font-[var(--font-bn)] truncate ${mutedText}`}>
-                        {item.isBanglish && item.bengaliText
-                          ? `${item.bengaliText}${item.englishText ? ` · ${item.englishText}` : ''}`
-                          : item.translatedText}
-                      </p>
-                    </button>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className={`text-[11px] hidden sm:inline-flex items-center gap-1 ${quietText}`}>
-                        <Clock className="w-3 h-3" />
-                        {new Date(item.updatedAtMs).toLocaleDateString()}
-                      </span>
                       <button
                         type="button"
-                        onClick={() => handleDeletePhrase(item)}
-                        className={`p-2 rounded-xl border transition-colors ${subSurface} hover:text-rose-400 hover:border-rose-500/40`}
-                        title="Remove from memory"
+                        onClick={() => handleSelectWordForTranslation(item.text)}
+                        className="flex-1 text-left space-y-1 min-w-0"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                          <span className={item.isBanglish ? 'text-emerald-400' : 'text-[#3478FF] dark:text-[#43D5ED]'}>
+                            {item.entryType}
+                          </span>
+                          {item.usageCount > 1 && (
+                            <span className={quietText}>· Used {item.usageCount}×</span>
+                          )}
+                        </div>
+                        <p className="text-sm sm:text-base font-bold truncate">{item.text}</p>
+                        <p className={`text-xs font-[var(--font-bn)] truncate ${mutedText}`}>
+                          {item.isBanglish && item.bengaliText
+                            ? `${item.bengaliText}${item.englishText ? ` · ${item.englishText}` : ''}`
+                            : item.translatedText}
+                        </p>
                       </button>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`text-[11px] hidden sm:inline-flex items-center gap-1 ${quietText}`}>
+                          <Clock className="w-3 h-3" />
+                          {new Date(item.updatedAtMs).toLocaleDateString()}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => speakText(speakTargetText, speakTargetLang, histSpeakKey)}
+                          className={`p-2 rounded-xl border transition-colors ${
+                            histActive
+                              ? 'border-[#3478FF] bg-[#3478FF]/15 text-[#3478FF] dark:text-[#43D5ED]'
+                              : `${subSurface} hover:text-[#3478FF] hover:border-[#3478FF]/40`
+                          }`}
+                          title="Listen to translation"
+                        >
+                          {histActive ? <EqualizerBars /> : <Volume2 className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePhrase(item)}
+                          className={`p-2 rounded-xl border transition-colors ${subSurface} hover:text-rose-400 hover:border-rose-500/40`}
+                          title="Remove from memory"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className={`p-12 text-center rounded-3xl border space-y-2 ${surfaceCard}`}>
@@ -3796,8 +4881,58 @@ export default function App() {
             : 'bg-[#F5F7FC] border-[#E4E9F3] text-[#69748C]'
         }`}
       >
-        <p>© 2026 {brand.name || 'Aurora3D'} Translator & Language Learning Platform.</p>
+        <p>© 2026 {brand.name || 'Aurora3D'} Spatial 3D Translator & Language Mastery OS.</p>
       </footer>
+
+      <LanguagePickerModal
+        isOpen={langPickerMode !== null}
+        onClose={() => setLangPickerMode(null)}
+        allowAuto={langPickerMode === 'source'}
+        title={
+          langPickerMode === 'source'
+            ? 'Select Source Language (110+ World Languages)'
+            : langPickerMode === 'target'
+            ? 'Select Target Language (110+ World Languages)'
+            : langPickerMode === 'f2fA'
+            ? 'Select Speaker A Language'
+            : 'Select Speaker B Language'
+        }
+        selectedCode={
+          langPickerMode === 'source'
+            ? sourceLang
+            : langPickerMode === 'target'
+            ? targetLang
+            : langPickerMode === 'f2fA'
+            ? f2fLangA
+            : f2fLangB
+        }
+        onSelect={(code) => {
+          recordRecentLanguage(code);
+          if (langPickerMode === 'source') {
+            setSourceLang(code);
+          } else if (langPickerMode === 'target') {
+            setTargetLang(code);
+          } else if (langPickerMode === 'f2fA') {
+            setF2fLangA(code);
+          } else if (langPickerMode === 'f2fB') {
+            setF2fLangB(code);
+          }
+          setLangPickerMode(null);
+        }}
+        theme={theme}
+      />
+
+      <PronunciationCoach
+        isOpen={coachOpen}
+        onClose={() => setCoachOpen(false)}
+        targetText={activeTranslatedText || translationResult?.inputText || ''}
+        syllableBreakdown={translationResult?.syllableBreakdown}
+        langCode={getSpeechCodeForLang(targetLang)}
+        theme={theme}
+        onSpeak={speakText}
+      />
+
+      <OfflineIndicator />
     </div>
   );
 }

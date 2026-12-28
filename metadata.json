@@ -1,6 +1,6 @@
 {
   "name": "Aurora3D Translator & Language Learning Platform",
   "description": "Premium 3D multilingual translation, advanced dictionary, interactive word family graphs, grammar analyzer, and vocabulary flashcards powered by Gemini AI.",
-  "requestFramePermissions": ["microphone"],
+  "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
